@@ -17,7 +17,7 @@ import {
 })
 export class TrackerApiService {
   private readonly http = inject(HttpClient);
-  private readonly baseUrl = environment.apiBaseUrl;
+  private readonly baseUrl = environment.apiBaseUrl.replace(/\/+$/, '');
 
   // ---- Expenses ----
   getExpenses(options: {

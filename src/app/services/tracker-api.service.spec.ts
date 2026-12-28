@@ -21,9 +21,10 @@ describe('TrackerApiService', () => {
   });
 
   it('uses configured environment apiBaseUrl for expenses endpoint', async () => {
+    expect(environment.apiBaseUrl).toBe('https://anathappbackend.onrender.com/api');
     const promise = service.getExpenses({ period: 'day', date: '2026-12-28' });
     const req = httpMock.expectOne(
-      `${environment.apiBaseUrl}/expenses?period=day&date=2026-12-28`
+      'https://anathappbackend.onrender.com/api/expenses?period=day&date=2026-12-28'
     );
     expect(req.request.method).toBe('GET');
     req.flush({
