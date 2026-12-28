@@ -1,0 +1,386 @@
+<div class="segment-stack">
+  <!-- Voice & Quick-Add Card -->
+  <section class="card">
+    <div class="card-header-row">
+      <div>
+        <h2 class="section-title">Voice & Daily Health / Meal Logger</h2>
+        <p class="section-sub">
+          Tell what you ate or did like <strong>"I eaten fish today"</strong> — it saves automatically under that date.
+        </p>
+      </div>
+      <div class="header-actions">
+        <label class="toggle-label" title="Save automatically as soon as voice recognition finishes">
+          <input
+            type="checkbox"
+            [ngModel]="autoSaveVoice()"
+            (ngModelChange)="autoSaveVoice.set($event)"
+          />
+          <span>Auto-save voice</span>
+        </label>
+        <button type="button" class="btn btn-outline btn-sm" (click)="openManualAdd()">
+          {{ showManualForm() && editingId() === null ? 'Hide Manual Form' : '+ Manual Entry' }}
+        </button>
+      </div>
+    </div>
+
+    <div class="voice-box">
+      <div class="voice-input-row">
+        <button
+          type="button"
+          class="voice-mic-btn health-mic"
+          [class.listening]="voice.isListening()"
+          (click)="toggleVoice()"
+        >
+          <span>{{ voice.isListening() ? '●' : '🎙' }}</span>
+          <span>{{ voice.isListening() ? 'Listening... (Tap to Stop)' : 'Speak Health Log' }}</span>
+        </button>
+
+        <input
+          type="text"
+          class="input voice-text-input"
+          [ngModel]="voiceInputText()"
+          (ngModelChange)="voiceInputText.set($event)"
+          (keyup.enter)="submitQuickText()"
+          placeholder='Say or type e.g. "I eaten fish today", "Walked 30 minutes"...'
+        />
+
+        <button
+          type="button"
+          class="btn btn-primary-health"
+          [disabled]="saving() || !voiceInputText().trim()"
+          (click)="submitQuickText()"
+        >
+          {{ saving() ? 'Saving...' : 'Save to Date' }}
+        </button>
+      </div>
+
+      <div class="chip-row">
+        <span class="chip-caption">Try quick example:</span>
+        @for (phrase of samplePhrases; track phrase) {
+          <button type="button" class="sample-chip" (click)="useSamplePhrase(phrase)">
+            "{{ phrase }}"
+          </button>
+        }
+      </div>
+
+      @if (voice.errorMessage()) {
+        <div class="alert alert-error">
+          <span>{{ voice.errorMessage() }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" (click)="voice.clearError()">Dismiss</button>
+        </div>
+      }
+
+      @if (statusMessage(); as msg) {
+        <div
+          class="alert"
+          [class.alert-success]="msg.type === 'success'"
+          [class.alert-error]="msg.type === 'error'"
+          [class.alert-info]="msg.type === 'info'"
+        >
+          <span>{{ msg.text }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" (click)="statusMessage.set(null)">✕</button>
+        </div>
+      }
+    </div>
+
+    @if (showManualForm()) {
+      <div class="manual-form">
+        <div class="manual-form-title">
+          {{ editingId() !== null ? 'Edit Health Log' : 'Add / Confirm Health Entry' }}
+        </div>
+        <div class="form-grid">
+          <div class="wide-col">
+            <label class="field-label">Food / Activity / Note</label>
+            <input
+              type="text"
+              class="input"
+              [ngModel]="formTitle()"
+              (ngModelChange)="formTitle.set($event)"
+              placeholder="e.g. Fish, Boiled Eggs, Morning Walk"
+            />
+          </div>
+          <div>
+            <label class="field-label">Category</label>
+            <select
+              class="select"
+              [ngModel]="formCategory()"
+              (ngModelChange)="formCategory.set($event)"
+            >
+              @for (cat of categories; track cat) {
+                <option [value]="cat">{{ cat }}</option>
+              }
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Meal Slot</label>
+            <select
+              class="select"
+              [ngModel]="formMealType()"
+              (ngModelChange)="formMealType.set($event)"
+            >
+              @for (slot of mealTypes; track slot) {
+                <option [value]="slot">{{ slot }}</option>
+              }
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Quantity / Duration</label>
+            <input
+              type="text"
+              class="input"
+              [ngModel]="formQuantity()"
+              (ngModelChange)="formQuantity.set($event)"
+              placeholder="e.g. 1 plate, 30 mins"
+            />
+          </div>
+          <div>
+            <label class="field-label">Date</label>
+            <input
+              type="date"
+              class="input"
+              [ngModel]="formDate()"
+              (ngModelChange)="formDate.set($event)"
+            />
+          </div>
+          <div class="wide-col">
+            <label class="field-label">Notes (optional)</label>
+            <input
+              type="text"
+              class="input"
+              [ngModel]="formNotes()"
+              (ngModelChange)="formNotes.set($event)"
+              placeholder="How did you feel or extra details?"
+            />
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-outline btn-sm" (click)="cancelForm()">Cancel</button>
+          <button
+            type="button"
+            class="btn btn-primary-health btn-sm"
+            [disabled]="saving()"
+            (click)="saveForm()"
+          >
+            {{ editingId() !== null ? 'Save Changes' : 'Save Health Log' }}
+          </button>
+        </div>
+      </div>
+    }
+  </section>
+
+  <!-- Summary KPI Cards -->
+  @if (data(); as d) {
+    <section class="kpi-grid">
+      <button
+        type="button"
+        class="kpi-card"
+        [class.active-health]="period() === 'day'"
+        (click)="setPeriod('day')"
+      >
+        <div class="kpi-label">Day Health Logs</div>
+        <div class="kpi-value">{{ d.summary.day.count }}</div>
+        <div class="kpi-sub">{{ formatDateLabel(d.summary.day.date) }}</div>
+      </button>
+
+      <button
+        type="button"
+        class="kpi-card"
+        [class.active-health]="period() === 'week'"
+        (click)="setPeriod('week')"
+      >
+        <div class="kpi-label">Week Health Logs</div>
+        <div class="kpi-value">{{ d.summary.week.count }}</div>
+        <div class="kpi-sub">{{ d.summary.week.label }}</div>
+      </button>
+
+      <button
+        type="button"
+        class="kpi-card"
+        [class.active-health]="period() === 'month'"
+        (click)="setPeriod('month')"
+      >
+        <div class="kpi-label">Month Health Logs</div>
+        <div class="kpi-value">{{ d.summary.month.count }}</div>
+        <div class="kpi-sub">{{ d.summary.month.label }}</div>
+      </button>
+    </section>
+  }
+
+  <!-- Health Log Table -->
+  <section class="card">
+    <div class="toolbar table-toolbar">
+      <div>
+        <h3 class="section-title">{{ periodHeading() }}</h3>
+      </div>
+
+      <div class="toolbar-controls">
+        <div class="segmented-pills" role="tablist" aria-label="Health Period">
+          <button type="button" [class.active]="period() === 'day'" (click)="setPeriod('day')">
+            Day
+          </button>
+          <button type="button" [class.active]="period() === 'week'" (click)="setPeriod('week')">
+            Week
+          </button>
+          <button type="button" [class.active]="period() === 'month'" (click)="setPeriod('month')">
+            Month
+          </button>
+          <button type="button" [class.active]="period() === 'all'" (click)="setPeriod('all')">
+            All
+          </button>
+        </div>
+
+        @if (period() !== 'all') {
+          <div class="date-nav">
+            <button type="button" class="btn btn-outline btn-sm" (click)="stepDate(-1)">‹</button>
+            <input
+              type="date"
+              class="input date-input-compact"
+              [ngModel]="selectedDate()"
+              (ngModelChange)="onDateChange($event)"
+            />
+            <button type="button" class="btn btn-outline btn-sm" (click)="stepDate(1)">›</button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="jumpToToday()">Today</button>
+          </div>
+        }
+      </div>
+    </div>
+
+    <div class="filter-strip">
+      <select
+        class="select filter-select"
+        [ngModel]="categoryFilter()"
+        (ngModelChange)="onCategoryFilterChange($event)"
+      >
+        <option value="All">All Types</option>
+        @for (cat of categories; track cat) {
+          <option [value]="cat">{{ cat }}</option>
+        }
+      </select>
+
+      <input
+        type="search"
+        class="input filter-search"
+        [ngModel]="searchQuery()"
+        (ngModelChange)="onSearchChange($event)"
+        placeholder="Search food, activity, or spoken text..."
+      />
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Saved Entry</th>
+            <th>Type</th>
+            <th>Meal / Qty</th>
+            <th>Source</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @if (loading()) {
+            <tr>
+              <td colspan="6" class="empty-cell">Loading health logs...</td>
+            </tr>
+          } @else if (items().length === 0) {
+            <tr>
+              <td colspan="6" class="empty-cell">
+                No health entries saved for this date/period yet. Click <strong>Speak Health Log</strong>
+                and say <em>"I eaten fish today"</em>!
+              </td>
+            </tr>
+          } @else {
+            @for (item of items(); track item.id) {
+              <tr>
+                <td class="nowrap">{{ formatDateLabel(item.entry_date) }}</td>
+                <td>
+                  <div class="item-title">{{ item.title }}</div>
+                  @if (item.raw_transcript && item.raw_transcript.toLowerCase() !== item.title.toLowerCase()) {
+                    <div class="item-sub">"{{ item.raw_transcript }}"</div>
+                  }
+                  @if (item.notes) {
+                    <div class="item-sub">Note: {{ item.notes }}</div>
+                  }
+                </td>
+                <td>
+                  <span class="badge" [ngClass]="categoryBadgeClass(item.category)">
+                    {{ item.category }}
+                  </span>
+                </td>
+                <td>
+                  <span class="meal-meta">
+                    {{ item.meal_type && item.meal_type !== 'General' ? item.meal_type : '—' }}
+                    @if (item.quantity) {
+                      <span class="qty-pill">{{ item.quantity }}</span>
+                    }
+                  </span>
+                </td>
+                <td>
+                  <span
+                    class="badge"
+                    [class.badge-voice]="item.input_method === 'voice'"
+                    [class.badge-manual]="item.input_method !== 'voice'"
+                  >
+                    {{ item.input_method === 'voice' ? '🎙 Voice' : '⌨ Manual' }}
+                  </span>
+                </td>
+                <td class="text-right nowrap">
+                  <button type="button" class="btn btn-ghost btn-sm" (click)="startEdit(item)">
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-danger-soft btn-sm"
+                    (click)="deleteLog(item)"
+                  >
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Date-wise Health History -->
+  @if (data(); as d) {
+    <section class="card">
+      <h3 class="section-title">Date-wise Saved Health History</h3>
+      <p class="section-sub">Click any date below to inspect all meals and activities saved on that day.</p>
+
+      @if (d.byDate.length === 0) {
+        <p class="empty-muted">No health records saved yet.</p>
+      } @else {
+        <div class="table-wrap history-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Meals</th>
+                <th>Hydration</th>
+                <th>Exercise</th>
+                <th>Wellness</th>
+                <th class="text-right">Total Saved</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of d.byDate; track row.date) {
+                <tr class="clickable-row" (click)="selectDateFromHistory(row.date)">
+                  <td class="nowrap"><strong>{{ formatDateLabel(row.date) }}</strong></td>
+                  <td class="num">{{ row.meals }}</td>
+                  <td class="num">{{ row.hydration }}</td>
+                  <td class="num">{{ row.exercise }}</td>
+                  <td class="num">{{ row.wellness }}</td>
+                  <td class="text-right num"><strong>{{ row.count }}</strong></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+  }
+</div>

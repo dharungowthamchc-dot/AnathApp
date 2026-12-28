@@ -1,0 +1,351 @@
+import { CommonModule } from '@angular/common';
+import {
+  Component,
+  EventEmitter,
+  OnInit,
+  Output,
+  computed,
+  inject,
+  signal
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import {
+  HEALTH_CATEGORIES,
+  HealthLogItem,
+  HealthResponse,
+  MEAL_TYPES,
+  PeriodType
+} from '../../models/tracker.models';
+import { TrackerApiService } from '../../services/tracker-api.service';
+import { VoiceRecognitionService } from '../../services/voice-recognition.service';
+import { formatReadableDate, getLocalToday, shiftLocalDate } from '../../utils/date-format';
+
+@Component({
+  selector: 'app-health-tracker',
+  standalone: true,
+  imports: [CommonModule, FormsModule],
+  templateUrl: './health-tracker.component.html',
+  styleUrl: './health-tracker.component.scss'
+})
+export class HealthTrackerComponent implements OnInit {
+  private readonly api = inject(TrackerApiService);
+  readonly voice = inject(VoiceRecognitionService);
+
+  @Output() summaryUpdated = new EventEmitter<{ dayCount: number }>();
+
+  readonly categories = HEALTH_CATEGORIES;
+  readonly mealTypes = MEAL_TYPES;
+  readonly samplePhrases = [
+    'I eaten fish today',
+    'Had 2 boiled eggs for breakfast',
+    'Drank 2 liters of water today',
+    'Walked 30 minutes today'
+  ];
+
+  readonly period = signal<PeriodType>('day');
+  readonly selectedDate = signal<string>(getLocalToday());
+  readonly categoryFilter = signal<string>('All');
+  readonly searchQuery = signal<string>('');
+
+  readonly voiceInputText = signal<string>('');
+  readonly autoSaveVoice = signal<boolean>(true);
+  readonly showManualForm = signal<boolean>(false);
+  readonly loading = signal<boolean>(false);
+  readonly saving = signal<boolean>(false);
+  readonly statusMessage = signal<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+
+  readonly data = signal<HealthResponse | null>(null);
+  readonly editingId = signal<number | null>(null);
+
+  // Manual / Review / Edit form fields
+  readonly formTitle = signal<string>('');
+  readonly formCategory = signal<string>('Meal');
+  readonly formMealType = signal<string>('General');
+  readonly formQuantity = signal<string>('');
+  readonly formDate = signal<string>(getLocalToday());
+  readonly formNotes = signal<string>('');
+  readonly formRawTranscript = signal<string>('');
+  readonly formInputMethod = signal<'voice' | 'manual'>('manual');
+
+  readonly items = computed(() => this.data()?.items ?? []);
+
+  ngOnInit(): void {
+    void this.loadHealthLogs();
+  }
+
+  async loadHealthLogs(): Promise<void> {
+    this.loading.set(true);
+    try {
+      const response = await this.api.getHealthLogs({
+        period: this.period(),
+        date: this.selectedDate(),
+        category: this.categoryFilter(),
+        search: this.searchQuery()
+      });
+      this.data.set(response);
+      this.summaryUpdated.emit({ dayCount: response.summary.day.count });
+    } catch {
+      this.statusMessage.set({
+        type: 'error',
+        text: 'Could not reach the Node.js API server. Make sure the backend is running on port 3000.'
+      });
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  setPeriod(p: PeriodType): void {
+    this.period.set(p);
+    void this.loadHealthLogs();
+  }
+
+  onDateChange(newDate: string): void {
+    if (!newDate) return;
+    this.selectedDate.set(newDate);
+    this.formDate.set(newDate);
+    void this.loadHealthLogs();
+  }
+
+  stepDate(direction: -1 | 1): void {
+    const p = this.period();
+    const current = this.selectedDate();
+    if (p === 'week') {
+      this.onDateChange(shiftLocalDate(current, direction * 7));
+    } else if (p === 'month') {
+      const [y, m, d] = current.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1 + direction, Math.min(d, 28)));
+      const next = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+      this.onDateChange(next);
+    } else {
+      this.onDateChange(shiftLocalDate(current, direction));
+    }
+  }
+
+  jumpToToday(): void {
+    this.onDateChange(getLocalToday());
+  }
+
+  onCategoryFilterChange(category: string): void {
+    this.categoryFilter.set(category);
+    void this.loadHealthLogs();
+  }
+
+  onSearchChange(query: string): void {
+    this.searchQuery.set(query);
+    void this.loadHealthLogs();
+  }
+
+  toggleVoice(): void {
+    if (this.voice.isListening()) {
+      this.voice.stopListening();
+      return;
+    }
+    this.statusMessage.set(null);
+    this.voice.startListening(
+      (transcript) => {
+        this.voiceInputText.set(transcript);
+        void this.processNaturalInput(transcript, 'voice');
+      },
+      {
+        onInterim: (interim) => this.voiceInputText.set(interim)
+      }
+    );
+  }
+
+  useSamplePhrase(phrase: string): void {
+    this.voiceInputText.set(phrase);
+    void this.processNaturalInput(phrase, 'voice');
+  }
+
+  submitQuickText(): void {
+    const text = this.voiceInputText().trim();
+    if (!text) return;
+    void this.processNaturalInput(text, 'manual');
+  }
+
+  private async processNaturalInput(
+    text: string,
+    source: 'voice' | 'manual'
+  ): Promise<void> {
+    this.saving.set(true);
+    this.statusMessage.set(null);
+
+    try {
+      if (source === 'voice' && !this.autoSaveVoice()) {
+        const parsed = await this.api.parseHealth(text, this.selectedDate());
+        this.editingId.set(null);
+        this.formTitle.set(parsed.title || text);
+        this.formCategory.set(parsed.category || 'Meal');
+        this.formMealType.set(parsed.meal_type || 'General');
+        this.formQuantity.set(parsed.quantity || '');
+        this.formDate.set(parsed.entry_date || this.selectedDate());
+        this.formNotes.set('');
+        this.formRawTranscript.set(parsed.raw_transcript || text);
+        this.formInputMethod.set(source);
+        this.showManualForm.set(true);
+        this.statusMessage.set({
+          type: 'info',
+          text: `Heard "${text}". Review and click Save Health Log.`
+        });
+        return;
+      }
+
+      const created = await this.api.createHealthLog({
+        text,
+        reference_date: this.selectedDate(),
+        input_method: source
+      });
+
+      this.voiceInputText.set('');
+      this.selectedDate.set(created.entry_date);
+      await this.loadHealthLogs();
+      this.statusMessage.set({
+        type: 'success',
+        text: `Saved "${created.title}" (${created.category}) for ${formatReadableDate(created.entry_date)}.`
+      });
+    } catch {
+      this.statusMessage.set({
+        type: 'error',
+        text: 'Failed to save health entry. Please check the backend connection or use the manual form.'
+      });
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  openManualAdd(): void {
+    this.editingId.set(null);
+    this.formTitle.set('');
+    this.formCategory.set('Meal');
+    this.formMealType.set('General');
+    this.formQuantity.set('');
+    this.formDate.set(this.selectedDate());
+    this.formNotes.set('');
+    this.formRawTranscript.set('');
+    this.formInputMethod.set('manual');
+    this.showManualForm.set(!this.showManualForm());
+  }
+
+  startEdit(item: HealthLogItem): void {
+    this.editingId.set(item.id);
+    this.formTitle.set(item.title);
+    this.formCategory.set(item.category);
+    this.formMealType.set(item.meal_type || 'General');
+    this.formQuantity.set(item.quantity || '');
+    this.formDate.set(item.entry_date);
+    this.formNotes.set(item.notes || '');
+    this.formRawTranscript.set(item.raw_transcript || '');
+    this.formInputMethod.set(item.input_method);
+    this.showManualForm.set(true);
+    this.statusMessage.set(null);
+  }
+
+  cancelForm(): void {
+    this.editingId.set(null);
+    this.showManualForm.set(false);
+  }
+
+  async saveForm(): Promise<void> {
+    const title = this.formTitle().trim();
+    if (!title) {
+      this.statusMessage.set({ type: 'error', text: 'Please describe what you ate or did.' });
+      return;
+    }
+
+    this.saving.set(true);
+    this.statusMessage.set(null);
+
+    try {
+      const editId = this.editingId();
+      if (editId !== null) {
+        const updated = await this.api.updateHealthLog(editId, {
+          title,
+          category: this.formCategory(),
+          meal_type: this.formMealType(),
+          quantity: this.formQuantity(),
+          entry_date: this.formDate(),
+          notes: this.formNotes()
+        });
+        this.statusMessage.set({
+          type: 'success',
+          text: `Updated "${updated.title}" on ${formatReadableDate(updated.entry_date)}.`
+        });
+      } else {
+        const created = await this.api.createHealthLog({
+          title,
+          category: this.formCategory(),
+          meal_type: this.formMealType(),
+          quantity: this.formQuantity(),
+          entry_date: this.formDate(),
+          notes: this.formNotes(),
+          raw_transcript: this.formRawTranscript(),
+          input_method: this.formInputMethod()
+        });
+        this.selectedDate.set(created.entry_date);
+        this.voiceInputText.set('');
+        this.statusMessage.set({
+          type: 'success',
+          text: `Saved "${created.title}" on ${formatReadableDate(created.entry_date)}.`
+        });
+      }
+
+      this.editingId.set(null);
+      this.showManualForm.set(false);
+      await this.loadHealthLogs();
+    } catch {
+      this.statusMessage.set({ type: 'error', text: 'Failed to save health log.' });
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  async deleteLog(item: HealthLogItem): Promise<void> {
+    try {
+      await this.api.deleteHealthLog(item.id);
+      if (this.editingId() === item.id) {
+        this.cancelForm();
+      }
+      await this.loadHealthLogs();
+      this.statusMessage.set({
+        type: 'info',
+        text: `Removed "${item.title}" from ${formatReadableDate(item.entry_date)}.`
+      });
+    } catch {
+      this.statusMessage.set({ type: 'error', text: 'Could not delete health log.' });
+    }
+  }
+
+  selectDateFromHistory(dateStr: string): void {
+    this.selectedDate.set(dateStr);
+    this.period.set('day');
+    void this.loadHealthLogs();
+  }
+
+  formatDateLabel(dateStr: string): string {
+    return formatReadableDate(dateStr);
+  }
+
+  categoryBadgeClass(category: string): string {
+    switch (category) {
+      case 'Meal':
+        return 'badge-cat-meal';
+      case 'Hydration':
+        return 'badge-cat-hydration';
+      case 'Exercise':
+        return 'badge-cat-exercise';
+      case 'Wellness':
+        return 'badge-cat-wellness';
+      default:
+        return '';
+    }
+  }
+
+  periodHeading(): string {
+    const s = this.data()?.summary;
+    const p = this.period();
+    if (p === 'day') return `Health Logs — ${formatReadableDate(this.selectedDate())}`;
+    if (p === 'week') return `Week Health Logs (${s?.week.label || ''})`;
+    if (p === 'month') return `Month Health Logs (${s?.month.label || ''})`;
+    return 'All Saved Health Logs';
+  }
+}

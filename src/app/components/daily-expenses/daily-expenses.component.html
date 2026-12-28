@@ -1,0 +1,540 @@
+<div class="segment-stack">
+  <!-- Voice & Quick-Add Card -->
+  <section class="card voice-card">
+    <div class="card-header-row">
+      <div>
+        <h2 class="section-title">Quick Voice & Smart Expense Entry</h2>
+        <p class="section-sub">
+          Speak naturally like <strong>"I drank tea for 10 rs"</strong> or type below — it saves and appears in your table immediately.
+        </p>
+      </div>
+      <div class="header-actions">
+        <label class="toggle-label" title="Save automatically as soon as voice recognition finishes">
+          <input
+            type="checkbox"
+            [ngModel]="autoSaveVoice()"
+            (ngModelChange)="autoSaveVoice.set($event)"
+          />
+          <span>Auto-save voice</span>
+        </label>
+        <button type="button" class="btn btn-outline btn-sm" (click)="openManualAdd()">
+          {{ showManualForm() && editingId() === null ? 'Hide Manual Form' : '+ Manual Entry' }}
+        </button>
+      </div>
+    </div>
+
+    <div class="voice-box">
+      <div class="voice-input-row">
+        <button
+          type="button"
+          class="voice-mic-btn"
+          [class.listening]="voice.isListening()"
+          (click)="toggleVoice()"
+          [title]="voice.isSupported() ? 'Click to speak your expense' : 'Browser voice not supported'"
+        >
+          <span class="mic-dot">{{ voice.isListening() ? '●' : '🎙' }}</span>
+          <span>{{ voice.isListening() ? 'Listening... (Tap to Stop)' : 'Speak Expense' }}</span>
+        </button>
+
+        <input
+          type="text"
+          class="input voice-text-input"
+          [ngModel]="voiceInputText()"
+          (ngModelChange)="voiceInputText.set($event)"
+          (keyup.enter)="submitQuickText()"
+          placeholder='Say or type e.g. "I drank tea for 10 rs", "Auto 45 rupees"...'
+        />
+
+        <button
+          type="button"
+          class="btn btn-primary-expense"
+          [disabled]="saving() || !voiceInputText().trim()"
+          (click)="submitQuickText()"
+        >
+          {{ saving() ? 'Saving...' : 'Add Expense' }}
+        </button>
+      </div>
+
+      <div class="chip-row">
+        <span class="chip-caption">Try quick example:</span>
+        @for (phrase of samplePhrases; track phrase) {
+          <button type="button" class="sample-chip" (click)="useSamplePhrase(phrase)">
+            "{{ phrase }}"
+          </button>
+        }
+      </div>
+
+      @if (voice.errorMessage()) {
+        <div class="alert alert-error">
+          <span>{{ voice.errorMessage() }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" (click)="voice.clearError()">Dismiss</button>
+        </div>
+      }
+
+      @if (statusMessage(); as msg) {
+        <div
+          class="alert"
+          [class.alert-success]="msg.type === 'success'"
+          [class.alert-error]="msg.type === 'error'"
+          [class.alert-info]="msg.type === 'info'"
+        >
+          <span>{{ msg.text }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" (click)="statusMessage.set(null)">✕</button>
+        </div>
+      }
+    </div>
+
+    <!-- Manual / Edit / Voice-Review Form -->
+    @if (showManualForm()) {
+      <div class="manual-form">
+        <div class="manual-form-title">
+          {{ editingId() !== null ? 'Edit Expense Entry' : 'Add / Confirm Expense Details' }}
+        </div>
+        <div class="form-grid">
+          <div>
+            <label class="field-label">Item / Description</label>
+            <input
+              type="text"
+              class="input"
+              [ngModel]="formTitle()"
+              (ngModelChange)="formTitle.set($event)"
+              placeholder="e.g. Tea"
+            />
+          </div>
+          <div>
+            <label class="field-label">Amount (₹)</label>
+            <input
+              type="number"
+              min="0.01"
+              step="0.01"
+              class="input"
+              [ngModel]="formAmount()"
+              (ngModelChange)="formAmount.set($event)"
+              placeholder="10"
+            />
+          </div>
+          <div>
+            <label class="field-label">Category</label>
+            <select
+              class="select"
+              [ngModel]="formCategory()"
+              (ngModelChange)="formCategory.set($event)"
+            >
+              @for (cat of categories; track cat) {
+                <option [value]="cat">{{ cat }}</option>
+              }
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Date</label>
+            <input
+              type="date"
+              class="input"
+              [ngModel]="formDate()"
+              (ngModelChange)="formDate.set($event)"
+            />
+          </div>
+          <div class="notes-col">
+            <label class="field-label">Notes (optional)</label>
+            <input
+              type="text"
+              class="input"
+              [ngModel]="formNotes()"
+              (ngModelChange)="formNotes.set($event)"
+              placeholder="Optional note"
+            />
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-outline btn-sm" (click)="cancelForm()">Cancel</button>
+          <button
+            type="button"
+            class="btn btn-primary-expense btn-sm"
+            [disabled]="saving()"
+            (click)="saveForm()"
+          >
+            {{ editingId() !== null ? 'Save Changes' : 'Save Expense' }}
+          </button>
+        </div>
+      </div>
+    }
+  </section>
+
+  <!-- Day / Week / Month Summary KPI Cards -->
+  @if (data(); as d) {
+    <section class="kpi-grid">
+      <button
+        type="button"
+        class="kpi-card"
+        [class.active-expense]="period() === 'day'"
+        (click)="setPeriod('day')"
+      >
+        <div class="kpi-label">Day Expense</div>
+        <div class="kpi-value">{{ formatCurrency(d.summary.day.total) }}</div>
+        <div class="kpi-sub">
+          {{ formatDateLabel(d.summary.day.date || selectedDate()) }} · {{ d.summary.day.count }}
+          {{ d.summary.day.count === 1 ? 'item' : 'items' }}
+        </div>
+      </button>
+
+      <button
+        type="button"
+        class="kpi-card"
+        [class.active-expense]="period() === 'week'"
+        (click)="setPeriod('week')"
+      >
+        <div class="kpi-label">Week Expense</div>
+        <div class="kpi-value">{{ formatCurrency(d.summary.week.total) }}</div>
+        <div class="kpi-sub">
+          {{ d.summary.week.label }} · {{ d.summary.week.count }}
+          {{ d.summary.week.count === 1 ? 'item' : 'items' }}
+        </div>
+      </button>
+
+      <button
+        type="button"
+        class="kpi-card"
+        [class.active-expense]="period() === 'month'"
+        (click)="setPeriod('month')"
+      >
+        <div class="kpi-label">Month Expense</div>
+        <div class="kpi-value">{{ formatCurrency(d.summary.month.total) }}</div>
+        <div class="kpi-sub">
+          {{ d.summary.month.label }} · {{ d.summary.month.count }}
+          {{ d.summary.month.count === 1 ? 'item' : 'items' }}
+        </div>
+      </button>
+    </section>
+  }
+
+  <!-- Main Expense Table Card -->
+  <section class="card">
+    <div class="toolbar table-toolbar">
+      <div>
+        <h3 class="section-title">{{ periodHeading() }}</h3>
+      </div>
+
+      <div class="toolbar-controls">
+        <div class="segmented-pills" role="tablist" aria-label="Expense Period">
+          <button type="button" [class.active]="period() === 'day'" (click)="setPeriod('day')">
+            Day
+          </button>
+          <button type="button" [class.active]="period() === 'week'" (click)="setPeriod('week')">
+            Week
+          </button>
+          <button type="button" [class.active]="period() === 'month'" (click)="setPeriod('month')">
+            Month
+          </button>
+          <button type="button" [class.active]="period() === 'all'" (click)="setPeriod('all')">
+            All
+          </button>
+        </div>
+
+        @if (period() !== 'all') {
+          <div class="date-nav">
+            <button type="button" class="btn btn-outline btn-sm" (click)="stepDate(-1)" title="Previous">
+              ‹
+            </button>
+            <input
+              type="date"
+              class="input date-input-compact"
+              [ngModel]="selectedDate()"
+              (ngModelChange)="onDateChange($event)"
+            />
+            <button type="button" class="btn btn-outline btn-sm" (click)="stepDate(1)" title="Next">
+              ›
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="jumpToToday()">Today</button>
+          </div>
+        }
+      </div>
+    </div>
+
+    <div class="filter-strip">
+      <select
+        class="select filter-select"
+        [ngModel]="categoryFilter()"
+        (ngModelChange)="onCategoryFilterChange($event)"
+      >
+        <option value="All">All Categories</option>
+        @for (cat of categories; track cat) {
+          <option [value]="cat">{{ cat }}</option>
+        }
+      </select>
+
+      <input
+        type="search"
+        class="input filter-search"
+        [ngModel]="searchQuery()"
+        (ngModelChange)="onSearchChange($event)"
+        placeholder="Search item or spoken text..."
+      />
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Item</th>
+            <th>Category</th>
+            <th>Source</th>
+            <th class="text-right">Amount</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @if (loading()) {
+            <tr>
+              <td colspan="6" class="empty-cell">Loading expenses...</td>
+            </tr>
+          } @else if (items().length === 0) {
+            <tr>
+              <td colspan="6" class="empty-cell">
+                No expenses recorded for this period yet. Click <strong>Speak Expense</strong> and say
+                <em>"I drank tea for 10 rs"</em>!
+              </td>
+            </tr>
+          } @else {
+            @for (item of items(); track item.id) {
+              <tr>
+                <td class="nowrap">{{ formatDateLabel(item.expense_date) }}</td>
+                <td>
+                  <div class="item-title">{{ item.title }}</div>
+                  @if (item.raw_transcript && item.raw_transcript.toLowerCase() !== item.title.toLowerCase()) {
+                    <div class="item-sub">"{{ item.raw_transcript }}"</div>
+                  }
+                  @if (item.notes) {
+                    <div class="item-sub">Note: {{ item.notes }}</div>
+                  }
+                </td>
+                <td>
+                  <span class="badge" [ngClass]="categoryBadgeClass(item.category)">
+                    {{ item.category }}
+                  </span>
+                </td>
+                <td>
+                  <span
+                    class="badge"
+                    [class.badge-voice]="item.input_method === 'voice'"
+                    [class.badge-manual]="item.input_method !== 'voice'"
+                  >
+                    {{ item.input_method === 'voice' ? '🎙 Voice' : '⌨ Manual' }}
+                  </span>
+                </td>
+                <td class="text-right num amount-cell">{{ formatCurrency(item.amount) }}</td>
+                <td class="text-right nowrap">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    (click)="startEdit(item)"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-danger-soft btn-sm"
+                    (click)="deleteExpense(item)"
+                  >
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+        @if (items().length > 0) {
+          <tfoot>
+            <tr>
+              <td colspan="4">
+                Total ({{ items().length }} {{ items().length === 1 ? 'entry' : 'entries' }})
+              </td>
+              <td class="text-right num">{{ formatCurrency(filteredTotal()) }}</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        }
+      </table>
+    </div>
+  </section>
+
+  <!-- Day-wise / Week-wise / Month-wise & Category Breakdown -->
+  @if (data(); as d) {
+    <section class="breakdown-grid">
+      <div class="card">
+        <div class="toolbar breakdown-header">
+          <h3 class="section-title">Day / Week / Month Breakdown</h3>
+          <div class="segmented-pills">
+            <button
+              type="button"
+              [class.active]="breakdownTab() === 'day'"
+              (click)="breakdownTab.set('day')"
+            >
+              Day-wise
+            </button>
+            <button
+              type="button"
+              [class.active]="breakdownTab() === 'week'"
+              (click)="breakdownTab.set('week')"
+            >
+              Week-wise
+            </button>
+            <button
+              type="button"
+              [class.active]="breakdownTab() === 'month'"
+              (click)="breakdownTab.set('month')"
+            >
+              Month-wise
+            </button>
+          </div>
+        </div>
+
+        @if (breakdownTab() === 'day') {
+          @if (d.breakdown.byDay.length === 0) {
+            <p class="empty-muted">No day-wise expense data yet.</p>
+          } @else {
+            <div class="table-wrap">
+              <table class="data-table compact-table">
+                <thead>
+                  <tr>
+                    <th>Day</th>
+                    <th>Entries</th>
+                    <th>Share</th>
+                    <th class="text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of d.breakdown.byDay; track row.date) {
+                    <tr
+                      class="clickable-row"
+                      (click)="selectPeriodFromBreakdown('day', row.date)"
+                      title="Click to view expenses for this day"
+                    >
+                      <td class="nowrap">{{ formatDateLabel(row.date) }}</td>
+                      <td class="num">{{ row.count }}</td>
+                      <td class="bar-cell">
+                        <div class="progress-track">
+                          <div
+                            class="progress-fill-expense"
+                            [style.width.%]="(row.total / maxDayBreakdown()) * 100"
+                          ></div>
+                        </div>
+                      </td>
+                      <td class="text-right num amount-cell">{{ formatCurrency(row.total) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+
+        @if (breakdownTab() === 'week') {
+          @if (d.breakdown.byWeek.length === 0) {
+            <p class="empty-muted">No week-wise expense data yet.</p>
+          } @else {
+            <div class="table-wrap">
+              <table class="data-table compact-table">
+                <thead>
+                  <tr>
+                    <th>Week (Mon – Sun)</th>
+                    <th>Entries</th>
+                    <th>Share</th>
+                    <th class="text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of d.breakdown.byWeek; track row.weekKey) {
+                    <tr
+                      class="clickable-row"
+                      (click)="selectPeriodFromBreakdown('week', row.startDate)"
+                      title="Click to view expenses for this week"
+                    >
+                      <td class="nowrap">{{ row.label }}</td>
+                      <td class="num">{{ row.count }}</td>
+                      <td class="bar-cell">
+                        <div class="progress-track">
+                          <div
+                            class="progress-fill-expense"
+                            [style.width.%]="(row.total / maxWeekBreakdown()) * 100"
+                          ></div>
+                        </div>
+                      </td>
+                      <td class="text-right num amount-cell">{{ formatCurrency(row.total) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+
+        @if (breakdownTab() === 'month') {
+          @if (d.breakdown.byMonth.length === 0) {
+            <p class="empty-muted">No month-wise expense data yet.</p>
+          } @else {
+            <div class="table-wrap">
+              <table class="data-table compact-table">
+                <thead>
+                  <tr>
+                    <th>Month</th>
+                    <th>Entries</th>
+                    <th>Share</th>
+                    <th class="text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of d.breakdown.byMonth; track row.month) {
+                    <tr
+                      class="clickable-row"
+                      (click)="selectPeriodFromBreakdown('month', row.month + '-01')"
+                      title="Click to view expenses for this month"
+                    >
+                      <td class="nowrap">{{ row.label }}</td>
+                      <td class="num">{{ row.count }}</td>
+                      <td class="bar-cell">
+                        <div class="progress-track">
+                          <div
+                            class="progress-fill-expense"
+                            [style.width.%]="(row.total / maxMonthBreakdown()) * 100"
+                          ></div>
+                        </div>
+                      </td>
+                      <td class="text-right num amount-cell">{{ formatCurrency(row.total) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+      </div>
+
+      <div class="card">
+        <h3 class="section-title">Category Breakdown (Current View)</h3>
+        @if (d.breakdown.byCategory.length === 0) {
+          <p class="empty-muted">Add expenses to see category totals.</p>
+        } @else {
+          <div class="category-bars">
+            @for (cat of d.breakdown.byCategory; track cat.category) {
+              <div class="cat-bar-item">
+                <div class="cat-bar-meta">
+                  <span class="badge" [ngClass]="categoryBadgeClass(cat.category)">
+                    {{ cat.category }}
+                  </span>
+                  <span class="num">
+                    <strong>{{ formatCurrency(cat.total) }}</strong>
+                    <span class="pct">({{ cat.percentage }}%)</span>
+                  </span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill-expense" [style.width.%]="cat.percentage"></div>
+                </div>
+              </div>
+            }
+          </div>
+        }
+      </div>
+    </section>
+  }
+</div>

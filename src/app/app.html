@@ -1,0 +1,51 @@
+<div class="app-shell">
+  <header class="top-header">
+    <div class="header-inner">
+      <div class="brand-block">
+        <div class="brand-logo" aria-hidden="true">₹+</div>
+        <div>
+          <h1 class="brand-title">Daily Expense &amp; Health Tracker</h1>
+          <p class="brand-subtitle">{{ todayLabel }} · Voice-enabled personal tracker</p>
+        </div>
+      </div>
+
+      <nav class="segment-switcher" role="tablist" aria-label="Application Segments">
+        <button
+          type="button"
+          role="tab"
+          class="segment-tab"
+          [class.active-expense]="activeSegment() === 'expenses'"
+          [attr.aria-selected]="activeSegment() === 'expenses'"
+          (click)="switchSegment('expenses')"
+        >
+          <span class="tab-label">Daily Expenses</span>
+          <span class="tab-pill expense-pill num">{{ formatCurrency(expenseDayTotal()) }}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          class="segment-tab"
+          [class.active-health]="activeSegment() === 'health'"
+          [attr.aria-selected]="activeSegment() === 'health'"
+          (click)="switchSegment('health')"
+        >
+          <span class="tab-label">Health</span>
+          <span class="tab-pill health-pill num">
+            {{ healthDayCount() }} {{ healthDayCount() === 1 ? 'log' : 'logs' }}
+          </span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-content">
+    <div [hidden]="activeSegment() !== 'expenses'">
+      <app-daily-expenses (summaryUpdated)="onExpenseSummary($event)" />
+    </div>
+
+    <div [hidden]="activeSegment() !== 'health'">
+      <app-health-tracker (summaryUpdated)="onHealthSummary($event)" />
+    </div>
+  </main>
+</div>
