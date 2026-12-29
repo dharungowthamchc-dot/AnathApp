@@ -42,15 +42,15 @@ export class HealthTrackerComponent implements OnInit {
   readonly speechLanguages = SPEECH_LANGUAGES;
   readonly samplePhrasesEn = [
     'I eaten fish today',
+    'Iniku meen sapten',
     'Had 2 boiled eggs for breakfast',
-    'Drank 2 liters of water today',
     'Walked 30 minutes today'
   ];
   readonly samplePhrasesTa = [
     'நான் இன்னைக்கு மீன் சாப்பிட்டேன்',
+    'Iniku meen sapten',
     'காலையில் 2 இட்லி சாப்பிட்டேன்',
-    '3 லிட்டர் தண்ணி குடிச்சேன்',
-    '30 நிமிஷம் நடந்தேன்'
+    '3 லிட்டர் தண்ணி குடிச்சேன்'
   ];
 
   readonly period = signal<PeriodType>('day');
@@ -58,7 +58,7 @@ export class HealthTrackerComponent implements OnInit {
   readonly categoryFilter = signal<string>('All');
   readonly searchQuery = signal<string>('');
 
-  readonly speechLang = signal<SpeechLangCode>('en-IN');
+  readonly speechLang = signal<SpeechLangCode>('ta-IN');
   readonly voiceInputText = signal<string>('');
   readonly heardAlternatives = signal<string[]>([]);
   readonly autoSaveVoice = signal<boolean>(true);
@@ -175,6 +175,22 @@ export class HealthTrackerComponent implements OnInit {
         onInterim: (interim) => this.voiceInputText.set(interim)
       }
     );
+  }
+
+  activateFromWakeWord(trailingText: string): void {
+    if (trailingText) {
+      this.voiceInputText.set(trailingText);
+      this.heardAlternatives.set([]);
+      void this.processNaturalInput(trailingText, 'voice');
+      return;
+    }
+    this.statusMessage.set({
+      type: 'info',
+      text: 'Heard "Record health" — microphone is ON, speak now!'
+    });
+    if (!this.voice.isListening()) {
+      this.toggleVoice();
+    }
   }
 
   useSamplePhrase(phrase: string): void {

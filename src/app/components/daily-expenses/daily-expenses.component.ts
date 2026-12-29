@@ -40,14 +40,14 @@ export class DailyExpensesComponent implements OnInit {
   readonly speechLanguages = SPEECH_LANGUAGES;
   readonly samplePhrasesEn = [
     'I drank tea for 10 rs',
-    'Coffee 25 rupees',
-    'Auto fare 45 rs',
-    'Lunch 120 rs yesterday'
+    'Tea kudichen 10 rs',
+    'Auto fare 45 ruba',
+    'Lunch sapten 120 rs yesterday'
   ];
   readonly samplePhrasesTa = [
-    'நான் டீ குடிச்சேன் 10 ரூபாய்',
+    'டீ குடிச்சேன் 10 ரூபாய்',
+    'Tea kudichen 10 rs',
     'ஆட்டோ 50 ரூபா',
-    'காபி இருபத்தி அஞ்சு ரூபாய்',
     'நேற்று பஸ் 20 ரூபா'
   ];
 
@@ -57,7 +57,7 @@ export class DailyExpensesComponent implements OnInit {
   readonly searchQuery = signal<string>('');
   readonly breakdownTab = signal<'day' | 'week' | 'month' | 'category'>('day');
 
-  readonly speechLang = signal<SpeechLangCode>('en-IN');
+  readonly speechLang = signal<SpeechLangCode>('ta-IN');
   readonly voiceInputText = signal<string>('');
   readonly heardAlternatives = signal<string[]>([]);
   readonly autoSaveVoice = signal<boolean>(true);
@@ -191,6 +191,22 @@ export class DailyExpensesComponent implements OnInit {
         onInterim: (interim) => this.voiceInputText.set(interim)
       }
     );
+  }
+
+  activateFromWakeWord(trailingText: string): void {
+    if (trailingText) {
+      this.voiceInputText.set(trailingText);
+      this.heardAlternatives.set([]);
+      void this.processNaturalInput(trailingText, 'voice');
+      return;
+    }
+    this.statusMessage.set({
+      type: 'info',
+      text: 'Heard "Record expense" — microphone is ON, speak now!'
+    });
+    if (!this.voice.isListening()) {
+      this.toggleVoice();
+    }
   }
 
   useSamplePhrase(phrase: string): void {

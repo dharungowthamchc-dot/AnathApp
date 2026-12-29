@@ -6,9 +6,9 @@
         <h2 class="section-title">Voice &amp; Daily Health / Meal Logger</h2>
         <p class="section-sub">
           @if (speechLang() === 'ta-IN') {
-            தமிழில் பேசுங்கள்: <strong>"நான் இன்னைக்கு மீன் சாப்பிட்டேன்"</strong> — அந்த தேதியில் சேமிக்கப்படும்.
+            தமிழ் / Tanglish-ல் பேசுங்கள்: <strong>"நான் இன்னைக்கு மீன் சாப்பிட்டேன்"</strong> அல்லது <strong>"Iniku meen sapten"</strong> — அந்த தேதியில் சேமிக்கப்படும்.
           } @else {
-            Tell what you ate or did like <strong>"I eaten fish today"</strong> — supports English, Tamil, and Tanglish.
+            Tell what you ate or did in English or Tanglish like <strong>"Iniku meen sapten"</strong> or <strong>"I eaten fish today"</strong>.
           }
         </p>
       </div>
@@ -52,7 +52,7 @@
             {{
               voice.isListening()
                 ? 'Listening... (Tap to Finish)'
-                : 'Speak Health Log (' + (speechLang() === 'ta-IN' ? 'தமிழ்' : 'EN') + ')'
+                : 'Speak Health Log (' + (speechLang() === 'ta-IN' ? 'தமிழ் + Tanglish' : 'EN / Tanglish') + ')'
             }}
           </span>
         </button>
@@ -65,8 +65,8 @@
           (keyup.enter)="submitQuickText()"
           [placeholder]="
             speechLang() === 'ta-IN'
-              ? 'உதா: &quot;நான் இன்னைக்கு மீன் சாப்பிட்டேன்&quot;...'
-              : 'Say or type e.g. &quot;I eaten fish today&quot;, &quot;Walked 30 minutes&quot;...'
+              ? 'பேசவும் / type: &quot;மீன் சாப்பிட்டேன்&quot; or &quot;Iniku meen sapten&quot;...'
+              : 'Say or type e.g. &quot;Iniku meen sapten&quot;, &quot;I eaten fish today&quot;...'
           "
         />
 

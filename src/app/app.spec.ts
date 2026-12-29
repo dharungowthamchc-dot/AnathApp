@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { App } from './app';
+import { VoiceRecognitionService } from './services/voice-recognition.service';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -25,6 +26,31 @@ describe('App', () => {
     expect(compiled.querySelector('h1')?.textContent).toContain('Daily Expense & Health Tracker');
     expect(compiled.textContent).toContain('Daily Expenses');
     expect(compiled.textContent).toContain('Health');
+    expect(compiled.textContent).toContain('Record expense');
+  });
+
+  it('should default speech language to Tamil + Tanglish (ta-IN)', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const app = fixture.componentInstance;
+    expect(app.expensesComp?.speechLang()).toBe('ta-IN');
+    expect(app.healthComp?.speechLang()).toBe('ta-IN');
+  });
+
+  it('should detect "record expense" and "record health" wake keywords', () => {
+    const voice = TestBed.inject(VoiceRecognitionService);
+    const expOnly = voice.detectWakeKeyword(['record expense']);
+    expect(expOnly).toEqual({ target: 'expenses', trailingText: '' });
+
+    const expWithTrail = voice.detectWakeKeyword(['record expense tea kudichen 10 rs']);
+    expect(expWithTrail).toEqual({ target: 'expenses', trailingText: 'tea kudichen 10 rs' });
+
+    const tamilWake = voice.detectWakeKeyword(['ரிக்கார்ட் எக்ஸ்பென்ஸ்']);
+    expect(tamilWake).toEqual({ target: 'expenses', trailingText: '' });
+
+    const healthWake = voice.detectWakeKeyword(['record health']);
+    expect(healthWake).toEqual({ target: 'health', trailingText: '' });
   });
 
   it('should switch between Daily Expenses and Health segments', () => {

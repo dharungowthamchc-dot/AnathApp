@@ -6,9 +6,9 @@
         <h2 class="section-title">Quick Voice &amp; Smart Expense Entry</h2>
         <p class="section-sub">
           @if (speechLang() === 'ta-IN') {
-            தமிழில் பேசுங்கள்: <strong>"நான் டீ குடிச்சேன் 10 ரூபாய்"</strong> அல்லது <strong>"ஆட்டோ 50 ரூபா"</strong>.
+            தமிழ் / Tanglish-ல் பேசுங்கள்: <strong>"டீ குடிச்சேன் 10 ரூபாய்"</strong> அல்லது <strong>"Tea kudichen 10 rs"</strong>. Auto-Mic ON இருந்தால் <strong>"Record expense"</strong> சொன்னாலே mic on ஆகும்!
           } @else {
-            Speak naturally like <strong>"I drank tea for 10 rs"</strong> — supports English, Tamil, and Tanglish.
+            Speak naturally in English or Tanglish like <strong>"Tea kudichen 10 rs"</strong> or <strong>"I drank tea for 10 rs"</strong>. Say <strong>"Record expense"</strong> when Auto-Mic is ON!
           }
         </p>
       </div>
@@ -53,7 +53,7 @@
             {{
               voice.isListening()
                 ? 'Listening... (Tap to Finish)'
-                : 'Speak Expense (' + (speechLang() === 'ta-IN' ? 'தமிழ்' : 'EN') + ')'
+                : 'Speak Expense (' + (speechLang() === 'ta-IN' ? 'தமிழ் + Tanglish' : 'EN / Tanglish') + ')'
             }}
           </span>
         </button>
@@ -66,8 +66,8 @@
           (keyup.enter)="submitQuickText()"
           [placeholder]="
             speechLang() === 'ta-IN'
-              ? 'உதா: &quot;நான் டீ குடிச்சேன் 10 ரூபாய்&quot;...'
-              : 'Say or type e.g. &quot;I drank tea for 10 rs&quot;, &quot;Auto 45 rupees&quot;...'
+              ? 'பேசவும் / type: &quot;டீ குடிச்சேன் 10 ரூபாய்&quot; or &quot;Tea kudichen 10 rs&quot;...'
+              : 'Say or type e.g. &quot;Tea kudichen 10 rs&quot;, &quot;I drank tea for 10 rs&quot;...'
           "
         />
 

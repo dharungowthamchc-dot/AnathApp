@@ -5,37 +5,56 @@
         <div class="brand-logo" aria-hidden="true">₹+</div>
         <div>
           <h1 class="brand-title">Daily Expense &amp; Health Tracker</h1>
-          <p class="brand-subtitle">{{ todayLabel }} · Voice-enabled personal tracker</p>
+          <p class="brand-subtitle">{{ todayLabel }} · தமிழ் + Tanglish + English Voice</p>
         </div>
       </div>
 
-      <nav class="segment-switcher" role="tablist" aria-label="Application Segments">
+      <div class="header-right">
         <button
           type="button"
-          role="tab"
-          class="segment-tab"
-          [class.active-expense]="activeSegment() === 'expenses'"
-          [attr.aria-selected]="activeSegment() === 'expenses'"
-          (click)="switchSegment('expenses')"
+          class="wake-btn"
+          [class.wake-active]="voice.wakeWordEnabled()"
+          (click)="toggleWakeWordMode()"
+          title='Hands-free mode: say "Record expense" to automatically turn on the mic'
         >
-          <span class="tab-label">Daily Expenses</span>
-          <span class="tab-pill expense-pill num">{{ formatCurrency(expenseDayTotal()) }}</span>
+          <span class="wake-dot" [class.pulsing]="voice.wakeWordListening()"></span>
+          @if (voice.wakeWordEnabled()) {
+            <span>
+              {{ voice.isListening() ? 'Mic Active — Speak now' : 'Auto-Mic ON: Say "Record expense"' }}
+            </span>
+          } @else {
+            <span>Enable "Record expense" Auto-Mic</span>
+          }
         </button>
 
-        <button
-          type="button"
-          role="tab"
-          class="segment-tab"
-          [class.active-health]="activeSegment() === 'health'"
-          [attr.aria-selected]="activeSegment() === 'health'"
-          (click)="switchSegment('health')"
-        >
-          <span class="tab-label">Health</span>
-          <span class="tab-pill health-pill num">
-            {{ healthDayCount() }} {{ healthDayCount() === 1 ? 'log' : 'logs' }}
-          </span>
-        </button>
-      </nav>
+        <nav class="segment-switcher" role="tablist" aria-label="Application Segments">
+          <button
+            type="button"
+            role="tab"
+            class="segment-tab"
+            [class.active-expense]="activeSegment() === 'expenses'"
+            [attr.aria-selected]="activeSegment() === 'expenses'"
+            (click)="switchSegment('expenses')"
+          >
+            <span class="tab-label">Daily Expenses</span>
+            <span class="tab-pill expense-pill num">{{ formatCurrency(expenseDayTotal()) }}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            class="segment-tab"
+            [class.active-health]="activeSegment() === 'health'"
+            [attr.aria-selected]="activeSegment() === 'health'"
+            (click)="switchSegment('health')"
+          >
+            <span class="tab-label">Health</span>
+            <span class="tab-pill health-pill num">
+              {{ healthDayCount() }} {{ healthDayCount() === 1 ? 'log' : 'logs' }}
+            </span>
+          </button>
+        </nav>
+      </div>
     </div>
   </header>
 

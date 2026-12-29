@@ -1,10 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, ViewChild, inject, signal } from '@angular/core';
 import { DailyExpensesComponent } from './components/daily-expenses/daily-expenses.component';
 import { HealthTrackerComponent } from './components/health-tracker/health-tracker.component';
 import { AppSegment } from './models/tracker.models';
-import { VoiceRecognitionService } from './services/voice-recognition.service';
+import { VoiceRecognitionService, WakeTarget } from './services/voice-recognition.service';
 import { formatCurrencyINR, formatReadableDate, getLocalToday } from './utils/date-format';
+
+const WAKE_PREF_KEY = 'anand_wake_word_enabled';
 
 @Component({
   selector: 'app-root',
@@ -13,8 +15,11 @@ import { formatCurrencyINR, formatReadableDate, getLocalToday } from './utils/da
   templateUrl: './app.html',
   styleUrl: './app.scss'
 })
-export class App {
-  private readonly voice = inject(VoiceRecognitionService);
+export class App implements OnInit, OnDestroy {
+  readonly voice = inject(VoiceRecognitionService);
+
+  @ViewChild(DailyExpensesComponent) expensesComp?: DailyExpensesComponent;
+  @ViewChild(HealthTrackerComponent) healthComp?: HealthTrackerComponent;
 
   readonly activeSegment = signal<AppSegment>('expenses');
   readonly todayLabel = formatReadableDate(getLocalToday());
@@ -23,10 +28,71 @@ export class App {
   readonly expenseDayCount = signal<number>(0);
   readonly healthDayCount = signal<number>(0);
 
+  ngOnInit(): void {
+    void this.tryAutoStartWakeWordIfPermitted();
+  }
+
+  ngOnDestroy(): void {
+    this.voice.stopWakeWordListener();
+  }
+
+  private async tryAutoStartWakeWordIfPermitted(): Promise<void> {
+    if (typeof window === 'undefined' || !this.voice.isSupported()) return;
+    const savedPref = window.localStorage?.getItem(WAKE_PREF_KEY);
+    // Default ON if microphone permission was already granted by the browser
+    if (savedPref === 'false') return;
+    try {
+      if (navigator.permissions?.query) {
+        const status = await navigator.permissions.query({
+          name: 'microphone' as PermissionName
+        });
+        if (status.state === 'granted') {
+          this.enableWakeWordMode();
+        }
+      }
+    } catch {
+      // Browsers without permissions.query require user tap on Enable Auto-Mic
+    }
+  }
+
+  toggleWakeWordMode(): void {
+    if (this.voice.wakeWordEnabled()) {
+      this.voice.stopWakeWordListener();
+      if (typeof window !== 'undefined') {
+        window.localStorage?.setItem(WAKE_PREF_KEY, 'false');
+      }
+      return;
+    }
+    this.enableWakeWordMode();
+  }
+
+  private enableWakeWordMode(): void {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(WAKE_PREF_KEY, 'true');
+    }
+    this.voice.startWakeWordListener(
+      (target, trailingText) => this.handleWakeTriggered(target, trailingText),
+      () =>
+        this.activeSegment() === 'health'
+          ? this.healthComp?.speechLang() ?? 'ta-IN'
+          : this.expensesComp?.speechLang() ?? 'ta-IN'
+    );
+  }
+
+  private handleWakeTriggered(target: WakeTarget, trailingText: string): void {
+    this.activeSegment.set(target);
+    if (target === 'expenses') {
+      this.expensesComp?.activateFromWakeWord(trailingText);
+    } else {
+      this.healthComp?.activateFromWakeWord(trailingText);
+    }
+  }
+
   switchSegment(segment: AppSegment): void {
     if (this.activeSegment() === segment) return;
     this.voice.abortListening();
     this.activeSegment.set(segment);
+    this.voice.resumeWakeWordIfEnabled(350);
   }
 
   onExpenseSummary(summary: { dayTotal: number; dayCount: number }): void {
