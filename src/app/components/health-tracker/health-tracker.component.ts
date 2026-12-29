@@ -177,20 +177,23 @@ export class HealthTrackerComponent implements OnInit {
     );
   }
 
-  activateFromWakeWord(trailingText: string): void {
-    if (trailingText) {
-      this.voiceInputText.set(trailingText);
-      this.heardAlternatives.set([]);
-      void this.processNaturalInput(trailingText, 'voice');
-      return;
-    }
+  showWakeActivatedNotice(): void {
+    this.heardAlternatives.set([]);
+    this.voiceInputText.set('');
     this.statusMessage.set({
       type: 'info',
-      text: 'Heard "Record health" — microphone is ON, speak now!'
+      text: 'Heard "Record health" — microphone is ON, speak now (e.g. "I eaten fish today")!'
     });
-    if (!this.voice.isListening()) {
-      this.toggleVoice();
-    }
+  }
+
+  updateWakeInterim(text: string): void {
+    this.voiceInputText.set(text);
+  }
+
+  handleWakeCapturedResult(transcript: string, alternatives: string[]): void {
+    this.voiceInputText.set(transcript);
+    this.heardAlternatives.set(alternatives);
+    void this.processNaturalInput(transcript, 'voice', alternatives);
   }
 
   useSamplePhrase(phrase: string): void {

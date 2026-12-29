@@ -3,7 +3,7 @@ import { Component, OnDestroy, OnInit, ViewChild, inject, signal } from '@angula
 import { DailyExpensesComponent } from './components/daily-expenses/daily-expenses.component';
 import { HealthTrackerComponent } from './components/health-tracker/health-tracker.component';
 import { AppSegment } from './models/tracker.models';
-import { VoiceRecognitionService, WakeTarget } from './services/voice-recognition.service';
+import { VoiceRecognitionService } from './services/voice-recognition.service';
 import { formatCurrencyINR, formatReadableDate, getLocalToday } from './utils/date-format';
 
 const WAKE_PREF_KEY = 'anand_wake_word_enabled';
@@ -39,7 +39,6 @@ export class App implements OnInit, OnDestroy {
   private async tryAutoStartWakeWordIfPermitted(): Promise<void> {
     if (typeof window === 'undefined' || !this.voice.isSupported()) return;
     const savedPref = window.localStorage?.getItem(WAKE_PREF_KEY);
-    // Default ON if microphone permission was already granted by the browser
     if (savedPref === 'false') return;
     try {
       if (navigator.permissions?.query) {
@@ -51,7 +50,7 @@ export class App implements OnInit, OnDestroy {
         }
       }
     } catch {
-      // Browsers without permissions.query require user tap on Enable Auto-Mic
+      // Browsers without permissions.query require user click
     }
   }
 
@@ -71,21 +70,35 @@ export class App implements OnInit, OnDestroy {
       window.localStorage?.setItem(WAKE_PREF_KEY, 'true');
     }
     this.voice.startWakeWordListener(
-      (target, trailingText) => this.handleWakeTriggered(target, trailingText),
+      {
+        onWakeActivated: (target) => {
+          this.activeSegment.set(target);
+          if (target === 'expenses') {
+            this.expensesComp?.showWakeActivatedNotice();
+          } else {
+            this.healthComp?.showWakeActivatedNotice();
+          }
+        },
+        onWakeInterim: (target, text) => {
+          if (target === 'expenses') {
+            this.expensesComp?.updateWakeInterim(text);
+          } else {
+            this.healthComp?.updateWakeInterim(text);
+          }
+        },
+        onWakeResult: (target, transcript, alternatives) => {
+          if (target === 'expenses') {
+            this.expensesComp?.handleWakeCapturedResult(transcript, alternatives);
+          } else {
+            this.healthComp?.handleWakeCapturedResult(transcript, alternatives);
+          }
+        }
+      },
       () =>
         this.activeSegment() === 'health'
           ? this.healthComp?.speechLang() ?? 'ta-IN'
           : this.expensesComp?.speechLang() ?? 'ta-IN'
     );
-  }
-
-  private handleWakeTriggered(target: WakeTarget, trailingText: string): void {
-    this.activeSegment.set(target);
-    if (target === 'expenses') {
-      this.expensesComp?.activateFromWakeWord(trailingText);
-    } else {
-      this.healthComp?.activateFromWakeWord(trailingText);
-    }
   }
 
   switchSegment(segment: AppSegment): void {

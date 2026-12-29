@@ -49,6 +49,12 @@ type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
 
 export type WakeTarget = 'expenses' | 'health';
 
+export interface WakeWordHandlers {
+  onWakeActivated: (target: WakeTarget) => void;
+  onWakeInterim: (target: WakeTarget, text: string) => void;
+  onWakeResult: (target: WakeTarget, transcript: string, alternatives: string[]) => void;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -56,12 +62,14 @@ export class VoiceRecognitionService {
   private readonly ngZone = inject(NgZone);
   private recognition: SpeechRecognitionInstanceLike | null = null;
   private wakeRecognition: SpeechRecognitionInstanceLike | null = null;
+  private wakeMode: 'idle' | 'waiting_wake' | 'capturing_after_wake' = 'idle';
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  private wakeSilenceTimer: ReturnType<typeof setTimeout> | null = null;
   private wakeRestartTimer: ReturnType<typeof setTimeout> | null = null;
   private activeToken = 0;
   private wakeToken = 0;
 
-  private wakeCallback: ((target: WakeTarget, trailingText: string) => void) | null = null;
+  private wakeHandlers: WakeWordHandlers | null = null;
   private wakeLangGetter: () => SpeechLangCode = () => 'ta-IN';
 
   readonly isSupported = signal<boolean>(this.detectSupport());
@@ -91,7 +99,11 @@ export class VoiceRecognitionService {
     }
   }
 
-  private clearWakeRestartTimer(): void {
+  private clearWakeTimers(): void {
+    if (this.wakeSilenceTimer !== null) {
+      clearTimeout(this.wakeSilenceTimer);
+      this.wakeSilenceTimer = null;
+    }
     if (this.wakeRestartTimer !== null) {
       clearTimeout(this.wakeRestartTimer);
       this.wakeRestartTimer = null;
@@ -99,11 +111,12 @@ export class VoiceRecognitionService {
   }
 
   /**
-   * Starts hands-free wake-word detection for "Record expense" (and "Record health").
-   * Matches English and Tamil ASR transliterations seamlessly.
+   * Starts continuous hands-free wake-word detection for "Record expense" / "Record health".
+   * Uses the same live audio stream when the keyword is heard so follow-up words like
+   * "I drank tea for 10 rs" are captured with zero dropped syllables.
    */
   startWakeWordListener(
-    onWakeTrigger: (target: WakeTarget, trailingText: string) => void,
+    handlers: WakeWordHandlers,
     langGetter: () => SpeechLangCode = () => 'ta-IN'
   ): void {
     const Ctor = this.getConstructor();
@@ -114,10 +127,10 @@ export class VoiceRecognitionService {
       return;
     }
 
-    this.wakeCallback = onWakeTrigger;
+    this.wakeHandlers = handlers;
     this.wakeLangGetter = langGetter;
     this.wakeWordEnabled.set(true);
-    this.wakeStatusText.set('Listening for "Record expense"...');
+    this.wakeStatusText.set('Say "Record expense" to start mic');
     this.errorMessage.set('');
 
     if (!this.isListening()) {
@@ -132,8 +145,8 @@ export class VoiceRecognitionService {
   }
 
   resumeWakeWordIfEnabled(delayMs = 450): void {
-    if (!this.wakeWordEnabled() || !this.wakeCallback || this.isListening()) return;
-    this.clearWakeRestartTimer();
+    if (!this.wakeWordEnabled() || !this.wakeHandlers || this.isListening()) return;
+    this.clearWakeTimers();
     this.wakeRestartTimer = setTimeout(() => {
       if (this.wakeWordEnabled() && !this.isListening()) {
         this.launchWakeRecognizer();
@@ -143,7 +156,8 @@ export class VoiceRecognitionService {
 
   private teardownWakeRecognizer(): void {
     this.wakeToken++;
-    this.clearWakeRestartTimer();
+    this.wakeMode = 'idle';
+    this.clearWakeTimers();
     if (this.wakeRecognition) {
       try {
         this.wakeRecognition.onstart = null;
@@ -172,7 +186,42 @@ export class VoiceRecognitionService {
     rec.interimResults = true;
     rec.maxAlternatives = 5;
 
-    let triggered = false;
+    this.wakeMode = 'waiting_wake';
+    let wakeTarget: WakeTarget = 'expenses';
+    let wakeResultIndex = -1;
+    let capturedPrimary = '';
+    let capturedAlternatives: string[] = [];
+    let delivered = false;
+
+    const deliverWakeCapture = () => {
+      if (delivered || token !== this.wakeToken) return;
+      delivered = true;
+      this.clearWakeTimers();
+      this.wakeMode = 'idle';
+      this.wakeRecognition = null;
+      this.wakeWordListening.set(false);
+      this.isListening.set(false);
+      this.interimTranscript.set('');
+
+      const finalText = capturedPrimary.trim();
+      if (finalText) {
+        const uniqueAlts = this.dedupeCandidates([finalText, ...capturedAlternatives]);
+        this.wakeHandlers?.onWakeResult(wakeTarget, finalText, uniqueAlts);
+        this.resumeWakeWordIfEnabled(600);
+      } else {
+        // Chrome ended the wake utterance right after "record expense" before the user spoke the item:
+        // keep the mic ON seamlessly in dedicated dictation mode!
+        this.startListening(
+          (transcript, alts) => {
+            this.wakeHandlers?.onWakeResult(wakeTarget, transcript, alts);
+          },
+          {
+            lang: this.wakeLangGetter(),
+            onInterim: (interim) => this.wakeHandlers?.onWakeInterim(wakeTarget, interim)
+          }
+        );
+      }
+    };
 
     rec.onstart = () => {
       this.ngZone.run(() => {
@@ -184,32 +233,95 @@ export class VoiceRecognitionService {
 
     rec.onresult = (event: SpeechRecognitionEventLike) => {
       this.ngZone.run(() => {
-        if (triggered || token !== this.wakeToken) return;
+        if (delivered || token !== this.wakeToken) return;
 
-        const candidates: string[] = [];
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const res = event.results[i];
-          for (let a = 0; a < res.length; a++) {
-            const t = res[a]?.transcript?.trim();
-            if (t) candidates.push(t);
+        // Step 1: Wait for wake keyword in any segment/alternative
+        if (this.wakeMode === 'waiting_wake') {
+          for (let i = 0; i < event.results.length; i++) {
+            const res = event.results[i];
+            const candidates: string[] = [];
+            for (let a = 0; a < res.length; a++) {
+              const t = res[a]?.transcript?.trim();
+              if (t) candidates.push(t);
+            }
+            const match = this.detectWakeKeyword(candidates);
+            if (match) {
+              this.wakeMode = 'capturing_after_wake';
+              wakeTarget = match.target;
+              wakeResultIndex = i;
+              this.wakeWordListening.set(false);
+              this.isListening.set(true);
+              this.wakeStatusText.set(
+                wakeTarget === 'expenses'
+                  ? 'Recording Expense — Speak now...'
+                  : 'Recording Health — Speak now...'
+              );
+              this.playActivationChime();
+              this.wakeHandlers?.onWakeActivated(wakeTarget);
+              break;
+            }
           }
         }
 
-        const match = this.detectWakeKeyword(candidates);
-        if (match) {
-          triggered = true;
-          this.wakeStatusText.set(
-            match.target === 'expenses'
-              ? 'Keyword "Record expense" detected — mic ON!'
-              : 'Keyword "Record health" detected — mic ON!'
-          );
-          this.playActivationChime();
-          this.teardownWakeRecognizer();
+        // Step 2: Capture all speech following the wake keyword within the SAME live stream
+        if (this.wakeMode === 'capturing_after_wake' && wakeResultIndex >= 0) {
+          const parts: string[] = [];
+          const tailAlts: string[] = [];
 
-          // Brief handoff delay so Chrome releases the audio channel cleanly before opening dictation
-          setTimeout(() => {
-            this.wakeCallback?.(match.target, match.trailingText);
-          }, 180);
+          // Trailing portion inside the same result segment as the wake keyword
+          const wakeRes = event.results[wakeResultIndex];
+          if (wakeRes) {
+            const wakeCandidates: string[] = [];
+            for (let a = 0; a < wakeRes.length; a++) {
+              const t = wakeRes[a]?.transcript?.trim();
+              if (t) wakeCandidates.push(t);
+            }
+            const wakeMatch = this.detectWakeKeyword(wakeCandidates);
+            if (wakeMatch?.trailingText) {
+              parts.push(wakeMatch.trailingText);
+            }
+          }
+
+          // Subsequent result segments spoken after "record expense"
+          for (let i = wakeResultIndex + 1; i < event.results.length; i++) {
+            const res = event.results[i];
+            const top = res[0]?.transcript?.trim() ?? '';
+            if (!top) continue;
+            const prevPrefix = parts.join(' ').trim();
+            parts.push(top);
+
+            if (res.isFinal) {
+              for (let a = 0; a < res.length; a++) {
+                const alt = res[a]?.transcript?.trim();
+                if (alt) {
+                  tailAlts.push(prevPrefix ? `${prevPrefix} ${alt}` : alt);
+                }
+              }
+            }
+          }
+
+          capturedPrimary = parts.join(' ').trim();
+          if (tailAlts.length > 0) {
+            capturedAlternatives = tailAlts;
+          }
+
+          if (capturedPrimary) {
+            this.interimTranscript.set(capturedPrimary);
+            this.wakeHandlers?.onWakeInterim(wakeTarget, capturedPrimary);
+          }
+
+          // Wait 2.2s after last spoken word (or 5s if user hasn't spoken the item yet)
+          if (this.wakeSilenceTimer !== null) {
+            clearTimeout(this.wakeSilenceTimer);
+          }
+          const delay = capturedPrimary ? 2200 : 5000;
+          this.wakeSilenceTimer = setTimeout(() => {
+            try {
+              rec.stop();
+            } catch {
+              this.ngZone.run(() => deliverWakeCapture());
+            }
+          }, delay);
         }
       });
     };
@@ -217,22 +329,28 @@ export class VoiceRecognitionService {
     rec.onerror = (event: SpeechRecognitionErrorEventLike) => {
       this.ngZone.run(() => {
         if (token !== this.wakeToken) return;
+        this.clearWakeTimers();
         this.wakeWordListening.set(false);
         this.wakeRecognition = null;
 
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        if (this.wakeMode === 'capturing_after_wake') {
+          deliverWakeCapture();
+          return;
+        }
+
+        this.wakeMode = 'idle';
+
+        if (
+          event.error === 'not-allowed' ||
+          event.error === 'service-not-allowed' ||
+          event.error === 'audio-capture'
+        ) {
           this.wakeWordEnabled.set(false);
           this.wakeStatusText.set('');
           this.errorMessage.set(this.mapErrorMessage(event.error));
           return;
         }
-        if (event.error === 'audio-capture') {
-          this.wakeWordEnabled.set(false);
-          this.wakeStatusText.set('');
-          this.errorMessage.set(this.mapErrorMessage(event.error));
-          return;
-        }
-        // For "no-speech" or transient errors, restart gently if still enabled
+
         if (this.wakeWordEnabled() && !this.isListening() && event.error !== 'aborted') {
           this.resumeWakeWordIfEnabled(500);
         }
@@ -244,7 +362,14 @@ export class VoiceRecognitionService {
         if (token !== this.wakeToken) return;
         this.wakeWordListening.set(false);
         this.wakeRecognition = null;
-        if (!triggered && this.wakeWordEnabled() && !this.isListening()) {
+
+        if (this.wakeMode === 'capturing_after_wake') {
+          deliverWakeCapture();
+          return;
+        }
+
+        this.wakeMode = 'idle';
+        if (this.wakeWordEnabled() && !this.isListening()) {
           this.resumeWakeWordIfEnabled(350);
         }
       });
@@ -254,6 +379,7 @@ export class VoiceRecognitionService {
     try {
       rec.start();
     } catch {
+      this.wakeMode = 'idle';
       this.wakeWordListening.set(false);
       this.wakeRecognition = null;
     }
@@ -308,7 +434,6 @@ export class VoiceRecognitionService {
       return;
     }
 
-    // Pause wake-word listener cleanly while active dictation runs
     this.teardownWakeRecognizer();
     this.abortListening();
 
@@ -429,10 +554,21 @@ export class VoiceRecognitionService {
   }
 
   /**
-   * Stops active capture gracefully so `onend` delivers captured speech.
+   * Stops active capture gracefully (manual or post-wake) so captured speech is delivered.
    */
   stopListening(): void {
     this.clearSilenceTimer();
+    if (this.wakeRecognition && this.wakeMode === 'capturing_after_wake') {
+      this.clearWakeTimers();
+      try {
+        this.wakeRecognition.stop();
+      } catch {
+        this.teardownWakeRecognizer();
+      }
+      this.isListening.set(false);
+      return;
+    }
+
     if (this.recognition) {
       const rec = this.recognition;
       this.recognition = null;
@@ -450,7 +586,7 @@ export class VoiceRecognitionService {
   }
 
   /**
-   * Cancels capture without firing transcript callback (e.g., on tab switch).
+   * Cancels active dictation without firing transcript callback.
    */
   abortListening(): void {
     this.activeToken++;
