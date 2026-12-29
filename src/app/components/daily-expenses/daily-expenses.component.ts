@@ -195,6 +195,7 @@ export class DailyExpensesComponent implements OnInit {
     }
     this.statusMessage.set(null);
     this.heardAlternatives.set([]);
+    this.voiceInputText.set('');
     this.voice.startListening(
       (transcript, alternatives) => {
         this.voiceInputText.set(transcript);

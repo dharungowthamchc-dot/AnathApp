@@ -94,4 +94,31 @@ describe('App', () => {
     app.switchSegment('health');
     expect(app.activeSegment()).toBe('health');
   });
+
+  it('should clear previous content in the voice input box when turning mic on', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const app = fixture.componentInstance;
+    const voice = TestBed.inject(VoiceRecognitionService);
+
+    app.expensesComp!.voiceInputText.set('previous expense text');
+    app.expensesComp!.heardAlternatives.set(['alt 1', 'alt 2']);
+    app.expensesComp!.toggleVoice();
+    expect(app.expensesComp!.voiceInputText()).toBe('');
+    expect(app.expensesComp!.heardAlternatives()).toEqual([]);
+
+    app.healthComp!.voiceInputText.set('previous health text');
+    app.healthComp!.heardAlternatives.set(['h1', 'h2']);
+    app.healthComp!.toggleVoice();
+    expect(app.healthComp!.voiceInputText()).toBe('');
+    expect(app.healthComp!.heardAlternatives()).toEqual([]);
+
+    // Stopping an active mic session should keep the captured text in the box
+    voice.isListening.set(true);
+    app.expensesComp!.voiceInputText.set('Tea for 10 rs');
+    app.expensesComp!.toggleVoice();
+    expect(app.expensesComp!.voiceInputText()).toBe('Tea for 10 rs');
+    expect(voice.isListening()).toBe(false);
+  });
 });
