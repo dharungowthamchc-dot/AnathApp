@@ -310,4 +310,71 @@ describe('VoiceRecognitionService wake-word re-arm lifecycle', () => {
     expect(activatedCount).toBe(2);
     expect(voice.isListening()).toBe(true);
   });
+
+  it('should switch tabs and set red recording state on "Record health" and "Record expenses"', async () => {
+    await TestBed.resetTestingModule()
+      .configureTestingModule({
+        imports: [App],
+        providers: [provideHttpClient(), provideHttpClientTesting()]
+      })
+      .compileComponents();
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const app = fixture.componentInstance;
+    const voice = TestBed.inject(VoiceRecognitionService);
+
+    app.toggleWakeWordMode();
+    fixture.detectChanges();
+    expect(app.activeSegment()).toBe('expenses');
+
+    // Speak "Record health" -> switches to Health tab and turns recording state red
+    instances[0].onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: true, length: 1, 0: { transcript: 'record health', confidence: 0.95 } }
+      }
+    });
+    fixture.detectChanges();
+
+    expect(app.activeSegment()).toBe('health');
+    expect(voice.isListening()).toBe(true);
+    expect(voice.activeTarget()).toBe('health');
+
+    const rootEl = fixture.nativeElement as HTMLElement;
+    expect(rootEl.querySelector('.wake-btn')?.classList.contains('wake-recording')).toBe(true);
+    const tabs = rootEl.querySelectorAll('.segment-tab');
+    expect(tabs[0]?.classList.contains('recording-tab')).toBe(false);
+    expect(tabs[1]?.classList.contains('recording-tab')).toBe(true);
+    expect(rootEl.querySelector('.voice-mic-btn.health-mic')?.classList.contains('listening')).toBe(
+      true
+    );
+
+    // Hands off to Health dictation after pause
+    vi.advanceTimersByTime(2700);
+    fixture.detectChanges();
+    expect(voice.isListening()).toBe(true);
+    expect(voice.activeTarget()).toBe('health');
+
+    // Saying "Record expenses" during Health dictation switches back to Daily Expenses & records red there
+    const activeDictation = instances[instances.length - 1];
+    activeDictation.onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: true, length: 1, 0: { transcript: 'record expenses', confidence: 0.95 } }
+      }
+    });
+    activeDictation.stop();
+    fixture.detectChanges();
+    vi.advanceTimersByTime(150);
+    fixture.detectChanges();
+
+    expect(app.activeSegment()).toBe('expenses');
+    expect(voice.isListening()).toBe(true);
+    expect(voice.activeTarget()).toBe('expenses');
+    expect(tabs[0]?.classList.contains('recording-tab')).toBe(true);
+    expect(tabs[1]?.classList.contains('recording-tab')).toBe(false);
+  });
 });

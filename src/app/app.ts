@@ -29,6 +29,36 @@ export class App implements OnInit, OnDestroy {
   readonly healthDayCount = signal<number>(0);
 
   ngOnInit(): void {
+    this.voice.setSegmentHandlers(
+      {
+        onWakeActivated: (target) => {
+          this.activeSegment.set(target);
+          if (target === 'expenses') {
+            this.expensesComp?.showWakeActivatedNotice();
+          } else {
+            this.healthComp?.showWakeActivatedNotice();
+          }
+        },
+        onWakeInterim: (target, text) => {
+          if (target === 'expenses') {
+            this.expensesComp?.updateWakeInterim(text);
+          } else {
+            this.healthComp?.updateWakeInterim(text);
+          }
+        },
+        onWakeResult: (target, transcript, alternatives) => {
+          if (target === 'expenses') {
+            this.expensesComp?.handleWakeCapturedResult(transcript, alternatives);
+          } else {
+            this.healthComp?.handleWakeCapturedResult(transcript, alternatives);
+          }
+        }
+      },
+      () =>
+        this.activeSegment() === 'health'
+          ? this.healthComp?.speechLang() ?? 'en-IN'
+          : this.expensesComp?.speechLang() ?? 'en-IN'
+    );
     void this.tryAutoStartWakeWordIfPermitted();
   }
 
@@ -69,36 +99,7 @@ export class App implements OnInit, OnDestroy {
     if (typeof window !== 'undefined') {
       window.localStorage?.setItem(WAKE_PREF_KEY, 'true');
     }
-    this.voice.startWakeWordListener(
-      {
-        onWakeActivated: (target) => {
-          this.activeSegment.set(target);
-          if (target === 'expenses') {
-            this.expensesComp?.showWakeActivatedNotice();
-          } else {
-            this.healthComp?.showWakeActivatedNotice();
-          }
-        },
-        onWakeInterim: (target, text) => {
-          if (target === 'expenses') {
-            this.expensesComp?.updateWakeInterim(text);
-          } else {
-            this.healthComp?.updateWakeInterim(text);
-          }
-        },
-        onWakeResult: (target, transcript, alternatives) => {
-          if (target === 'expenses') {
-            this.expensesComp?.handleWakeCapturedResult(transcript, alternatives);
-          } else {
-            this.healthComp?.handleWakeCapturedResult(transcript, alternatives);
-          }
-        }
-      },
-      () =>
-        this.activeSegment() === 'health'
-          ? this.healthComp?.speechLang() ?? 'en-IN'
-          : this.expensesComp?.speechLang() ?? 'en-IN'
-    );
+    this.voice.startWakeWordListener();
   }
 
   switchSegment(segment: AppSegment): void {

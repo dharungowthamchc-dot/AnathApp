@@ -84,6 +84,7 @@ export class VoiceRecognitionService {
   readonly wakeWordEnabled = signal<boolean>(false);
   readonly wakeWordListening = signal<boolean>(false);
   readonly wakeStatusText = signal<string>('');
+  readonly activeTarget = signal<WakeTarget | null>(null);
 
   private getConstructor(): SpeechRecognitionCtor | null {
     if (typeof window === 'undefined') return null;
@@ -135,12 +136,20 @@ export class VoiceRecognitionService {
     }
   }
 
+  setSegmentHandlers(
+    handlers: WakeWordHandlers,
+    langGetter: () => SpeechLangCode = () => 'en-IN'
+  ): void {
+    this.wakeHandlers = handlers;
+    this.wakeLangGetter = langGetter;
+  }
+
   /**
    * Starts continuous hands-free wake-word detection for "Record expense" / "Record health".
    */
   startWakeWordListener(
-    handlers: WakeWordHandlers,
-    langGetter: () => SpeechLangCode = () => 'en-IN'
+    handlers?: WakeWordHandlers,
+    langGetter?: () => SpeechLangCode
   ): void {
     const Ctor = this.getConstructor();
     if (!Ctor) {
@@ -150,10 +159,14 @@ export class VoiceRecognitionService {
       return;
     }
 
-    this.wakeHandlers = handlers;
-    this.wakeLangGetter = langGetter;
+    if (handlers) {
+      this.wakeHandlers = handlers;
+    }
+    if (langGetter) {
+      this.wakeLangGetter = langGetter;
+    }
     this.wakeWordEnabled.set(true);
-    this.wakeStatusText.set('Say "Record expense" to start mic');
+    this.wakeStatusText.set('Say "Record expense" or "Record health" to start mic');
     this.errorMessage.set('');
 
     if (!this.isListening()) {
@@ -238,44 +251,27 @@ export class VoiceRecognitionService {
       this.wakeRecognition = null;
       this.wakeWordListening.set(false);
       this.isListening.set(false);
+      this.activeTarget.set(null);
       this.interimTranscript.set('');
 
-      const finalText = normalizeSpokenCurrencyAndNumbers(capturedPrimary);
+      let targetToUse = wakeTarget;
+      let finalText = normalizeSpokenCurrencyAndNumbers(capturedPrimary);
+      const redirected = finalText ? this.detectWakeKeyword([finalText]) : null;
+      if (redirected) {
+        if (redirected.target !== targetToUse) {
+          targetToUse = redirected.target;
+          this.wakeHandlers?.onWakeActivated(targetToUse);
+        }
+        finalText = normalizeSpokenCurrencyAndNumbers(redirected.trailingText);
+      }
+
       if (finalText) {
-        const uniqueAlts = this.dedupeCandidates([finalText, ...capturedAlternatives]);
-        this.wakeHandlers?.onWakeResult(wakeTarget, finalText, uniqueAlts);
+        const cleanAlts = capturedAlternatives.filter((alt) => !this.detectWakeKeyword([alt]));
+        const uniqueAlts = this.dedupeCandidates([finalText, ...cleanAlts]);
+        this.wakeHandlers?.onWakeResult(targetToUse, finalText, uniqueAlts);
         this.resumeWakeWordIfEnabled(650);
-      } else if (!stoppedByUser && this.wakeWordEnabled()) {
-        // Delay slightly so Chromium finishes releasing continuous recognition before single-utterance dictation
-        this.isListening.set(true);
-        this.wakeStatusText.set(
-          wakeTarget === 'expenses'
-            ? 'Recording Expense — Speak now...'
-            : 'Recording Health — Speak now...'
-        );
-        this.wakeHandoffTimer = setTimeout(() => {
-          this.wakeHandoffTimer = null;
-          if (token !== this.wakeToken || !this.wakeWordEnabled()) {
-            this.isListening.set(false);
-            return;
-          }
-          this.startListening(
-            (transcript, alts) => {
-              const repeatedWake = this.detectWakeKeyword([transcript]);
-              if (repeatedWake) {
-                if (repeatedWake.trailingText) {
-                  this.wakeHandlers?.onWakeResult(wakeTarget, repeatedWake.trailingText, alts);
-                }
-                return;
-              }
-              this.wakeHandlers?.onWakeResult(wakeTarget, transcript, alts);
-            },
-            {
-              lang: this.wakeLangGetter(),
-              onInterim: (interim) => this.wakeHandlers?.onWakeInterim(wakeTarget, interim)
-            }
-          );
-        }, 120);
+      } else if (!stoppedByUser && (this.wakeWordEnabled() || redirected !== null)) {
+        this.scheduleDictationHandoff(targetToUse, token);
       } else {
         this.resumeWakeWordIfEnabled(500);
       }
@@ -286,7 +282,7 @@ export class VoiceRecognitionService {
         if (token !== this.wakeToken) return;
         this.wakeRetryCount = 0;
         this.wakeWordListening.set(true);
-        this.wakeStatusText.set('Say "Record expense" to open mic');
+        this.wakeStatusText.set('Say "Record expense" or "Record health" to open mic');
       });
     };
 
@@ -309,6 +305,7 @@ export class VoiceRecognitionService {
               wakeResultIndex = i;
               this.wakeWordListening.set(false);
               this.isListening.set(true);
+              this.activeTarget.set(wakeTarget);
               this.wakeStatusText.set(
                 wakeTarget === 'expenses'
                   ? 'Recording Expense — Speak now...'
@@ -457,28 +454,23 @@ export class VoiceRecognitionService {
 
   detectWakeKeyword(candidates: string[]): { target: WakeTarget; trailingText: string } | null {
     const expensePatterns = [
-      /\brecord\s+(?:my\s+|an?\s+)?expenses?\b(.*)$/i,
-      /\bstart\s+(?:recording\s+)?expenses?\b(.*)$/i,
-      /(?:ரிக்கார்ட்|ரெக்கார்ட்|ரிக்கார்டு)\s*(?:எக்ஸ்பென்ஸ்|எக்ஸ்பென்ஸஸ்)(.*)$/u,
+      /\b(?:record|rec)\s+(?:my\s+|an?\s+|daily\s+)?(?:expenses?|exp)\b(.*)$/i,
+      /\bstart\s+(?:recording\s+)?(?:daily\s+)?(?:expenses?|exp)\b(.*)$/i,
+      /\b(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:daily\s+)?(?:expenses?|exp)(?:\s+tab)?\b(.*)$/i,
+      /(?:ரிக்கார்ட்|ரெக்கார்ட்|ரிக்கார்டு|கோ\s*டு)\s*(?:டெய்லி\s*)?(?:எக்ஸ்பென்ஸ்|எக்ஸ்பென்ஸஸ்)(.*)$/u,
       /செலவு\s*(?:பதிவு|ரெக்கார்ட்)(.*)$/u
     ];
 
     const healthPatterns = [
-      /\brecord\s+(?:my\s+)?health\b(.*)$/i,
-      /\bstart\s+(?:recording\s+)?health\b(.*)$/i,
-      /(?:ரிக்கார்ட்|ரெக்கார்ட்|ரிக்கார்டு)\s*ஹெல்த்(.*)$/u
+      /\b(?:record|rec)\s+(?:my\s+|daily\s+)?(?:health(?:\s+logs?)?|healths|healt|held|help|wealth)\b(.*)$/i,
+      /\bstart\s+(?:recording\s+)?(?:daily\s+)?health(?:\s+logs?)?\b(.*)$/i,
+      /\b(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?health(?:\s+tab|\s+logs?)?\b(.*)$/i,
+      /\bhealth\s+record\b(.*)$/i,
+      /(?:ரிக்கார்ட்|ரெக்கார்ட்|ரிக்கார்டு|கோ\s*டு)\s*ஹெல்த்(?:\s*லாக்)?(.*)$/u,
+      /ஹெல்த்\s*(?:பதிவு|ரெக்கார்ட்|லாக்)(.*)$/u
     ];
 
     for (const text of candidates) {
-      for (const regex of expensePatterns) {
-        const m = text.match(regex);
-        if (m) {
-          return {
-            target: 'expenses',
-            trailingText: (m[1] || '').replace(/^[,.\-:\s]+/, '').trim()
-          };
-        }
-      }
       for (const regex of healthPatterns) {
         const m = text.match(regex);
         if (m) {
@@ -488,8 +480,99 @@ export class VoiceRecognitionService {
           };
         }
       }
+      for (const regex of expensePatterns) {
+        const m = text.match(regex);
+        if (m) {
+          return {
+            target: 'expenses',
+            trailingText: (m[1] || '').replace(/^[,.\-:\s]+/, '').trim()
+          };
+        }
+      }
     }
     return null;
+  }
+
+  /**
+   * Routes a voice command (like "Record health" while on Daily Expenses) to the target tab
+   * and either saves trailing words there or opens dictation on that tab.
+   */
+  handleNavigationCommandIfPresent(
+    transcript: string,
+    alternatives: string[],
+    currentTarget: WakeTarget
+  ): boolean {
+    const match = this.detectWakeKeyword([transcript, ...alternatives]);
+    if (!match || !this.wakeHandlers) return false;
+
+    const cleanAlts = alternatives.filter((alt) => !this.detectWakeKeyword([alt]));
+    if (match.trailingText) {
+      const normalizedTrail = normalizeSpokenCurrencyAndNumbers(match.trailingText);
+      this.wakeHandlers.onWakeActivated(match.target);
+      this.wakeHandlers.onWakeResult(
+        match.target,
+        normalizedTrail,
+        this.dedupeCandidates([normalizedTrail, ...cleanAlts])
+      );
+      return true;
+    }
+
+    if (match.target !== currentTarget) {
+      this.playActivationChime();
+      this.wakeHandlers.onWakeActivated(match.target);
+      this.scheduleDictationHandoff(match.target, this.wakeToken);
+      return true;
+    }
+    return false;
+  }
+
+  private scheduleDictationHandoff(target: WakeTarget, tokenSnapshot: number): void {
+    this.clearWakeTimers();
+    this.activeTarget.set(target);
+    this.isListening.set(true);
+    this.wakeStatusText.set(
+      target === 'expenses' ? 'Recording Expense — Speak now...' : 'Recording Health — Speak now...'
+    );
+    this.wakeHandoffTimer = setTimeout(() => {
+      this.wakeHandoffTimer = null;
+      if (tokenSnapshot !== this.wakeToken) {
+        this.isListening.set(false);
+        this.activeTarget.set(null);
+        return;
+      }
+      this.startListening(
+        (transcript, alts) => {
+          const repeatedWake = this.detectWakeKeyword([transcript, ...alts]);
+          if (repeatedWake) {
+            if (repeatedWake.target !== target) {
+              this.wakeHandlers?.onWakeActivated(repeatedWake.target);
+            }
+            if (repeatedWake.trailingText) {
+              const normalized = normalizeSpokenCurrencyAndNumbers(repeatedWake.trailingText);
+              const cleanAlts = alts.filter((alt) => !this.detectWakeKeyword([alt]));
+              this.wakeHandlers?.onWakeResult(
+                repeatedWake.target,
+                normalized,
+                this.dedupeCandidates([normalized, ...cleanAlts])
+              );
+              return;
+            }
+            if (repeatedWake.target !== target) {
+              this.playActivationChime();
+              this.wakeHandlers?.onWakeActivated(repeatedWake.target);
+              this.scheduleDictationHandoff(repeatedWake.target, this.wakeToken);
+            }
+            return;
+          }
+          this.wakeHandlers?.onWakeResult(target, transcript, alts);
+        },
+        {
+          lang: this.wakeLangGetter(),
+          target,
+          onInterim: (interim) => this.wakeHandlers?.onWakeInterim(target, interim)
+        }
+      );
+    }, 120);
   }
 
   /**
@@ -498,7 +581,7 @@ export class VoiceRecognitionService {
    */
   startListening(
     onFinalTranscript: (transcript: string, alternatives: string[]) => void,
-    options?: { lang?: SpeechLangCode; onInterim?: (text: string) => void }
+    options?: { lang?: SpeechLangCode; target?: WakeTarget; onInterim?: (text: string) => void }
   ): void {
     const Ctor = this.getConstructor();
     if (!Ctor) {
@@ -512,6 +595,7 @@ export class VoiceRecognitionService {
     this.abortListening();
 
     const token = ++this.activeToken;
+    const targetForSession = options?.target ?? null;
     const recognition = new Ctor();
     recognition.lang = options?.lang || 'en-IN';
     // Single-utterance mode enables full-sentence rescoring in Chrome for much higher accuracy
@@ -521,6 +605,7 @@ export class VoiceRecognitionService {
 
     this.errorMessage.set('');
     this.interimTranscript.set('');
+    this.activeTarget.set(targetForSession);
 
     const finalSegments: string[] = [];
     let lastInterim = '';
@@ -532,6 +617,7 @@ export class VoiceRecognitionService {
       delivered = true;
       this.clearStopFallbackTimer();
       this.isListening.set(false);
+      this.activeTarget.set(null);
       this.recognition = null;
 
       // Always retain both finalized segments and any unfinalized tail
@@ -549,6 +635,7 @@ export class VoiceRecognitionService {
       this.ngZone.run(() => {
         if (token !== this.activeToken) return;
         this.isListening.set(true);
+        this.activeTarget.set(targetForSession);
       });
     };
 
@@ -593,6 +680,7 @@ export class VoiceRecognitionService {
         if (token !== this.activeToken) return;
         this.clearStopFallbackTimer();
         this.isListening.set(false);
+        this.activeTarget.set(null);
         this.recognition = null;
         if (event.error !== 'aborted') {
           this.errorMessage.set(this.mapErrorMessage(event.error));
@@ -613,6 +701,7 @@ export class VoiceRecognitionService {
       this.isListening.set(true);
     } catch {
       this.isListening.set(false);
+      this.activeTarget.set(null);
       this.recognition = null;
       this.errorMessage.set('Could not start microphone. Check browser permissions or type below.');
       this.resumeWakeWordIfEnabled(800);
@@ -627,6 +716,7 @@ export class VoiceRecognitionService {
       this.wakeToken++;
       this.clearWakeTimers();
       this.isListening.set(false);
+      this.activeTarget.set(null);
       this.interimTranscript.set('');
       this.resumeWakeWordIfEnabled(450);
       return;
@@ -637,6 +727,7 @@ export class VoiceRecognitionService {
       this.clearWakeTimers();
       this.clearStopFallbackTimer();
       this.isListening.set(false);
+      this.activeTarget.set(null);
       this.stopFallbackTimer = setTimeout(() => {
         this.stopFallbackTimer = null;
         if (this.wakeMode === 'capturing_after_wake') {
@@ -659,6 +750,7 @@ export class VoiceRecognitionService {
       this.recognition = null;
       this.clearStopFallbackTimer();
       this.isListening.set(false);
+      this.activeTarget.set(null);
       const tokenSnapshot = this.activeToken;
       this.stopFallbackTimer = setTimeout(() => {
         this.stopFallbackTimer = null;
@@ -680,6 +772,7 @@ export class VoiceRecognitionService {
     }
     this.activeToken++;
     this.isListening.set(false);
+    this.activeTarget.set(null);
     this.interimTranscript.set('');
     this.resumeWakeWordIfEnabled(450);
   }
@@ -696,6 +789,7 @@ export class VoiceRecognitionService {
       this.teardownWakeRecognizer();
     }
     this.isListening.set(false);
+    this.activeTarget.set(null);
     this.interimTranscript.set('');
   }
 

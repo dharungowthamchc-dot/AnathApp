@@ -198,12 +198,16 @@ export class DailyExpensesComponent implements OnInit {
     this.voiceInputText.set('');
     this.voice.startListening(
       (transcript, alternatives) => {
+        if (this.voice.handleNavigationCommandIfPresent(transcript, alternatives, 'expenses')) {
+          return;
+        }
         this.voiceInputText.set(transcript);
         this.heardAlternatives.set(alternatives);
         void this.processNaturalInput(transcript, 'voice', alternatives);
       },
       {
         lang: this.speechLang(),
+        target: 'expenses',
         onInterim: (interim) => this.voiceInputText.set(interim)
       }
     );

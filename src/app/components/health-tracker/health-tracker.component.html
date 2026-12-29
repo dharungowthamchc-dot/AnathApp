@@ -44,7 +44,7 @@
         <button
           type="button"
           class="voice-mic-btn health-mic"
-          [class.listening]="voice.isListening()"
+          [class.listening]="voice.isListening() && voice.activeTarget() !== 'expenses'"
           (click)="toggleVoice()"
         >
           <span>{{ voice.isListening() ? '●' : '🎙' }}</span>

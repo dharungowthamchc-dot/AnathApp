@@ -87,6 +87,13 @@
     border-color: #10b981;
     color: #047857;
   }
+
+  &.wake-recording {
+    background: #fef2f2;
+    border-color: #dc2626;
+    color: #b91c1c;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
+  }
 }
 
 .wake-dot {
@@ -98,6 +105,11 @@
   &.pulsing {
     background: #10b981;
     box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2);
+  }
+
+  &.recording {
+    background: #dc2626;
+    box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.24);
   }
 }
 
@@ -114,7 +126,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   padding: 0.5rem 1rem;
@@ -139,6 +151,21 @@
     color: var(--health-primary);
     box-shadow: var(--shadow-sm);
   }
+
+  &.recording-tab {
+    background: #fef2f2;
+    border-color: #ef4444;
+    color: #b91c1c;
+    box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.16);
+  }
+}
+
+.tab-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #dc2626;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.24);
 }
 
 .tab-pill {

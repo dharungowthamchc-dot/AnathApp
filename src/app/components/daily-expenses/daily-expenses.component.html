@@ -44,7 +44,7 @@
         <button
           type="button"
           class="voice-mic-btn"
-          [class.listening]="voice.isListening()"
+          [class.listening]="voice.isListening() && voice.activeTarget() !== 'health'"
           (click)="toggleVoice()"
           [title]="voice.isSupported() ? 'Click to speak your expense' : 'Browser voice not supported'"
         >

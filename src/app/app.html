@@ -13,23 +13,34 @@
         <button
           type="button"
           class="wake-btn"
-          [class.wake-active]="voice.wakeWordEnabled()"
+          [class.wake-active]="voice.wakeWordEnabled() && !voice.isListening()"
+          [class.wake-recording]="voice.isListening()"
           (click)="toggleWakeWordMode()"
-          title='Hands-free mode: say "Record expense" to automatically turn on the mic'
+          title='Hands-free mode: say "Record expense" or "Record health" to switch tab & record'
         >
-          <span class="wake-dot" [class.pulsing]="voice.wakeWordListening()"></span>
-          @if (voice.wakeWordEnabled()) {
+          <span
+            class="wake-dot"
+            [class.pulsing]="voice.wakeWordListening() && !voice.isListening()"
+            [class.recording]="voice.isListening()"
+          ></span>
+          @if (voice.isListening()) {
             <span>
               {{
-                voice.isListening()
-                  ? 'Mic Active — Speak now'
-                  : voice.wakeWordListening()
-                    ? 'Auto-Mic ON: Say "Record expense"'
-                    : 'Re-arming "Record expense" Auto-Mic...'
+                (voice.activeTarget() ?? activeSegment()) === 'health'
+                  ? 'Recording Health — Speak now'
+                  : 'Recording Expense — Speak now'
+              }}
+            </span>
+          } @else if (voice.wakeWordEnabled()) {
+            <span>
+              {{
+                voice.wakeWordListening()
+                  ? 'Auto-Mic ON: Say "Record expense" or "Record health"'
+                  : 'Re-arming "Record expense" / "Record health" Auto-Mic...'
               }}
             </span>
           } @else {
-            <span>Enable "Record expense" Auto-Mic</span>
+            <span>Enable "Record expense" / "Record health" Auto-Mic</span>
           }
         </button>
 
@@ -39,9 +50,13 @@
             role="tab"
             class="segment-tab"
             [class.active-expense]="activeSegment() === 'expenses'"
+            [class.recording-tab]="voice.isListening() && (voice.activeTarget() ?? activeSegment()) === 'expenses'"
             [attr.aria-selected]="activeSegment() === 'expenses'"
             (click)="switchSegment('expenses')"
           >
+            @if (voice.isListening() && (voice.activeTarget() ?? activeSegment()) === 'expenses') {
+              <span class="tab-rec-dot" aria-hidden="true"></span>
+            }
             <span class="tab-label">Daily Expenses</span>
             <span class="tab-pill expense-pill num">{{ formatCurrency(expenseDayTotal()) }}</span>
           </button>
@@ -51,9 +66,13 @@
             role="tab"
             class="segment-tab"
             [class.active-health]="activeSegment() === 'health'"
+            [class.recording-tab]="voice.isListening() && (voice.activeTarget() ?? activeSegment()) === 'health'"
             [attr.aria-selected]="activeSegment() === 'health'"
             (click)="switchSegment('health')"
           >
+            @if (voice.isListening() && (voice.activeTarget() ?? activeSegment()) === 'health') {
+              <span class="tab-rec-dot" aria-hidden="true"></span>
+            }
             <span class="tab-label">Health</span>
             <span class="tab-pill health-pill num">
               {{ healthDayCount() }} {{ healthDayCount() === 1 ? 'log' : 'logs' }}
