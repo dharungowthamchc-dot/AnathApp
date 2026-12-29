@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../environments/environment';
 import {
+  CreateExpenseResult,
   ExpenseItem,
   ExpenseResponse,
   HealthLogItem,
@@ -63,8 +64,8 @@ export class TrackerApiService {
     text?: string;
     alternatives?: string[];
     reference_date?: string;
-  }): Promise<ExpenseItem> {
-    return firstValueFrom(this.http.post<ExpenseItem>(`${this.baseUrl}/expenses`, payload));
+  }): Promise<CreateExpenseResult> {
+    return firstValueFrom(this.http.post<CreateExpenseResult>(`${this.baseUrl}/expenses`, payload));
   }
 
   updateExpense(

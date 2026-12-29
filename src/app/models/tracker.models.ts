@@ -40,6 +40,12 @@ export interface ExpenseItem {
   updated_at: string;
 }
 
+export type CreateExpenseResult = ExpenseItem & {
+  multiple?: boolean;
+  count?: number;
+  items?: ExpenseItem[];
+};
+
 export interface ExpensePeriodSummary {
   date?: string;
   startDate?: string;

@@ -65,6 +65,7 @@ export class DailyExpensesComponent implements OnInit {
   readonly loading = signal<boolean>(false);
   readonly saving = signal<boolean>(false);
   readonly lastSavedItem = signal<ExpenseItem | null>(null);
+  readonly lastSavedBatch = signal<ExpenseItem[]>([]);
   readonly statusMessage = signal<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -233,22 +234,43 @@ export class DailyExpensesComponent implements OnInit {
 
   async selectAlternative(alt: string): Promise<void> {
     this.voiceInputText.set(alt);
-    const prev = this.lastSavedItem();
-    if (prev) {
+    const batch = this.lastSavedBatch();
+    const toRemove = batch.length > 0 ? batch : this.lastSavedItem() ? [this.lastSavedItem()!] : [];
+    for (const prev of toRemove) {
       try {
         await this.api.deleteExpense(prev.id);
-        this.lastSavedItem.set(null);
       } catch {
         // ignore if already removed
       }
     }
+    this.lastSavedItem.set(null);
+    this.lastSavedBatch.set([]);
     await this.processNaturalInput(alt, 'voice', []);
   }
 
   async undoLastSaved(): Promise<void> {
+    const batch = this.lastSavedBatch();
+    if (batch.length > 1) {
+      this.lastSavedBatch.set([]);
+      this.lastSavedItem.set(null);
+      for (const item of batch) {
+        try {
+          await this.api.deleteExpense(item.id);
+        } catch {
+          // ignore
+        }
+      }
+      await this.loadExpenses();
+      this.statusMessage.set({
+        type: 'info',
+        text: `Undid ${batch.length} saved expenses.`
+      });
+      return;
+    }
     const item = this.lastSavedItem();
     if (!item) return;
     this.lastSavedItem.set(null);
+    this.lastSavedBatch.set([]);
     await this.deleteExpense(item);
   }
 
@@ -292,17 +314,32 @@ export class DailyExpensesComponent implements OnInit {
         input_method: source
       });
 
-      this.lastSavedItem.set(created);
+      const savedList =
+        Array.isArray(created.items) && created.items.length > 0 ? created.items : [created];
+      this.lastSavedBatch.set(savedList);
+      this.lastSavedItem.set(savedList[0]);
       this.voiceInputText.set('');
-      this.selectedDate.set(created.expense_date);
+      this.selectedDate.set(savedList[0].expense_date);
 
       await this.loadExpenses();
-      this.statusMessage.set({
-        type: 'success',
-        text: `Saved ${created.title} (${formatCurrencyINR(created.amount)}) from "${created.raw_transcript || text}" on ${formatReadableDate(created.expense_date)}.`,
-        canUndo: true,
-        canFix: true
-      });
+      if (savedList.length > 1) {
+        const summaryParts = savedList
+          .map((item) => `${item.title} (${formatCurrencyINR(item.amount)})`)
+          .join(', ');
+        this.statusMessage.set({
+          type: 'success',
+          text: `Saved ${savedList.length} expenses: ${summaryParts} on ${formatReadableDate(savedList[0].expense_date)}.`,
+          canUndo: true,
+          canFix: false
+        });
+      } else {
+        this.statusMessage.set({
+          type: 'success',
+          text: `Saved ${created.title} (${formatCurrencyINR(created.amount)}) on ${formatReadableDate(created.expense_date)}.`,
+          canUndo: true,
+          canFix: true
+        });
+      }
     } catch (err: unknown) {
       const httpErr = err as { error?: { error?: string; parsed?: Record<string, unknown> } };
       const parsed = httpErr?.error?.parsed as
