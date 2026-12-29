@@ -1,10 +1,25 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { vi } from 'vitest';
 import { App } from './app';
 import { VoiceRecognitionService } from './services/voice-recognition.service';
 import { parseExpenseListLocal } from './utils/expense-parser';
 import { normalizeSpokenCurrencyAndNumbers } from './utils/speech-normalize';
+
+interface MockSpeechInstance {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onstart: (() => void) | null;
+  onresult: ((event: unknown) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
 
 describe('App', () => {
   beforeEach(async () => {
@@ -120,5 +135,179 @@ describe('App', () => {
     app.expensesComp!.toggleVoice();
     expect(app.expensesComp!.voiceInputText()).toBe('Tea for 10 rs');
     expect(voice.isListening()).toBe(false);
+  });
+});
+
+describe('VoiceRecognitionService wake-word re-arm lifecycle', () => {
+  const originalSpeech = (window as unknown as Record<string, unknown>)['SpeechRecognition'];
+  const originalWebkitSpeech = (window as unknown as Record<string, unknown>)['webkitSpeechRecognition'];
+  let instances: MockSpeechInstance[] = [];
+  let failNextStarts = 0;
+  let throwOnStop = false;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    instances = [];
+    failNextStarts = 0;
+    throwOnStop = false;
+
+    class FakeSpeechRecognition implements MockSpeechInstance {
+      lang = 'en-IN';
+      continuous = false;
+      interimResults = true;
+      maxAlternatives = 5;
+      onstart: (() => void) | null = null;
+      onresult: ((event: unknown) => void) | null = null;
+      onerror: ((event: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+
+      constructor() {
+        instances.push(this);
+      }
+
+      start(): void {
+        if (failNextStarts > 0) {
+          failNextStarts--;
+          throw new Error('InvalidStateError');
+        }
+        this.onstart?.();
+      }
+
+      stop(): void {
+        if (throwOnStop) {
+          throw new Error('AlreadyStopped');
+        }
+        this.onend?.();
+      }
+
+      abort(): void {
+        this.onend?.();
+      }
+    }
+
+    (window as unknown as Record<string, unknown>)['SpeechRecognition'] = FakeSpeechRecognition;
+    await TestBed.configureTestingModule({
+      providers: [VoiceRecognitionService]
+    }).compileComponents();
+  });
+
+  afterEach(() => {
+    TestBed.inject(VoiceRecognitionService).stopWakeWordListener();
+    (window as unknown as Record<string, unknown>)['SpeechRecognition'] = originalSpeech;
+    (window as unknown as Record<string, unknown>)['webkitSpeechRecognition'] = originalWebkitSpeech;
+    vi.useRealTimers();
+  });
+
+  it('should re-arm "Record expense" after closing the first wake capture via stopListening()', () => {
+    const voice = TestBed.inject(VoiceRecognitionService);
+    const results: string[] = [];
+    let activatedCount = 0;
+
+    voice.startWakeWordListener({
+      onWakeActivated: () => {
+        activatedCount++;
+      },
+      onWakeInterim: () => undefined,
+      onWakeResult: (_target, transcript) => {
+        results.push(transcript);
+      }
+    });
+
+    expect(instances.length).toBe(1);
+    expect(voice.wakeWordListening()).toBe(true);
+
+    // 1st "Record expense" without trailing speech
+    const firstWake = instances[0];
+    firstWake.onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: true, length: 1, 0: { transcript: 'record expense', confidence: 0.9 } }
+      }
+    });
+    expect(activatedCount).toBe(1);
+    expect(voice.isListening()).toBe(true);
+
+    // User immediately closes/stops the mic before speaking an item
+    voice.stopListening();
+    expect(voice.isListening()).toBe(false);
+
+    // Should NOT start phantom single-utterance dictation; should cleanly re-arm wake recognizer
+    vi.advanceTimersByTime(700);
+    expect(voice.isListening()).toBe(false);
+    expect(instances.length).toBe(2);
+    expect(voice.wakeWordListening()).toBe(true);
+
+    // 2nd "Record expense" with trailing item works
+    const secondWake = instances[1];
+    secondWake.onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: {
+          isFinal: true,
+          length: 1,
+          0: { transcript: 'record expense I drank tea for 10 rs', confidence: 0.95 }
+        }
+      }
+    });
+    expect(activatedCount).toBe(2);
+    vi.advanceTimersByTime(1700);
+    expect(results).toEqual(['I drank tea for 10 rs']);
+
+    // Re-arms again cleanly for a 3rd time
+    vi.advanceTimersByTime(750);
+    expect(instances.length).toBe(3);
+    expect(voice.wakeWordListening()).toBe(true);
+  });
+
+  it('should recover wake listener even if handoff dictation throws on stop() or wake start() transiently fails', () => {
+    const voice = TestBed.inject(VoiceRecognitionService);
+    let activatedCount = 0;
+
+    voice.startWakeWordListener({
+      onWakeActivated: () => {
+        activatedCount++;
+      },
+      onWakeInterim: () => undefined,
+      onWakeResult: () => undefined
+    });
+
+    // 1st "Record expense" hands off to dictation after silence timeout
+    instances[0].onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: true, length: 1, 0: { transcript: 'record expense', confidence: 0.9 } }
+      }
+    });
+    expect(activatedCount).toBe(1);
+    vi.advanceTimersByTime(2700);
+    expect(instances.length).toBe(2); // single-utterance dictation started
+    expect(voice.isListening()).toBe(true);
+
+    // Simulate Chrome throwing on stop() when closing dictation AND transient start failure on 1st wake retry
+    throwOnStop = true;
+    failNextStarts = 1;
+    voice.stopListening();
+    expect(voice.isListening()).toBe(false);
+
+    vi.advanceTimersByTime(700);
+    expect(voice.wakeWordListening()).toBe(false);
+
+    // Automatic retry kicks in and succeeds
+    vi.advanceTimersByTime(800);
+    expect(voice.wakeWordListening()).toBe(true);
+
+    // 2nd "Record expense" activates cleanly
+    instances[instances.length - 1].onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: true, length: 1, 0: { transcript: 'record expense', confidence: 0.9 } }
+      }
+    });
+    expect(activatedCount).toBe(2);
+    expect(voice.isListening()).toBe(true);
   });
 });

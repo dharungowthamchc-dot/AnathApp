@@ -20,7 +20,13 @@
           <span class="wake-dot" [class.pulsing]="voice.wakeWordListening()"></span>
           @if (voice.wakeWordEnabled()) {
             <span>
-              {{ voice.isListening() ? 'Mic Active — Speak now' : 'Auto-Mic ON: Say "Record expense"' }}
+              {{
+                voice.isListening()
+                  ? 'Mic Active — Speak now'
+                  : voice.wakeWordListening()
+                    ? 'Auto-Mic ON: Say "Record expense"'
+                    : 'Re-arming "Record expense" Auto-Mic...'
+              }}
             </span>
           } @else {
             <span>Enable "Record expense" Auto-Mic</span>

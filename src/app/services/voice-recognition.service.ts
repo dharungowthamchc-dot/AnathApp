@@ -66,6 +66,10 @@ export class VoiceRecognitionService {
   private wakeMode: 'idle' | 'waiting_wake' | 'capturing_after_wake' = 'idle';
   private wakeSilenceTimer: ReturnType<typeof setTimeout> | null = null;
   private wakeRestartTimer: ReturnType<typeof setTimeout> | null = null;
+  private wakeHandoffTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private wakeUserStopped = false;
+  private wakeRetryCount = 0;
   private activeToken = 0;
   private wakeToken = 0;
 
@@ -101,6 +105,34 @@ export class VoiceRecognitionService {
       clearTimeout(this.wakeRestartTimer);
       this.wakeRestartTimer = null;
     }
+    if (this.wakeHandoffTimer !== null) {
+      clearTimeout(this.wakeHandoffTimer);
+      this.wakeHandoffTimer = null;
+    }
+  }
+
+  private clearStopFallbackTimer(): void {
+    if (this.stopFallbackTimer !== null) {
+      clearTimeout(this.stopFallbackTimer);
+      this.stopFallbackTimer = null;
+    }
+  }
+
+  private stopInstanceImmediately(instance: SpeechRecognitionInstanceLike | null): void {
+    if (!instance) return;
+    try {
+      instance.onstart = null;
+      instance.onresult = null;
+      instance.onerror = null;
+      instance.onend = null;
+      if (typeof instance.abort === 'function') {
+        instance.abort();
+      } else {
+        instance.stop();
+      }
+    } catch {
+      // ignore stop/abort errors on already-ended instances
+    }
   }
 
   /**
@@ -133,21 +165,27 @@ export class VoiceRecognitionService {
    * Restarts the wake recognizer immediately when the user switches speech language.
    */
   refreshWakeLanguage(): void {
-    if (this.wakeWordEnabled() && !this.isListening() && this.wakeMode === 'waiting_wake') {
-      this.launchWakeRecognizer();
+    if (this.wakeWordEnabled() && !this.isListening()) {
+      this.teardownWakeRecognizer();
+      this.resumeWakeWordIfEnabled(200);
     }
   }
 
   stopWakeWordListener(): void {
     this.wakeWordEnabled.set(false);
+    this.wakeRetryCount = 0;
     this.wakeStatusText.set('');
     this.teardownWakeRecognizer();
   }
 
-  resumeWakeWordIfEnabled(delayMs = 450): void {
+  resumeWakeWordIfEnabled(delayMs = 550): void {
     if (!this.wakeWordEnabled() || !this.wakeHandlers || this.isListening()) return;
-    this.clearWakeTimers();
+    if (this.wakeRestartTimer !== null) {
+      clearTimeout(this.wakeRestartTimer);
+      this.wakeRestartTimer = null;
+    }
     this.wakeRestartTimer = setTimeout(() => {
+      this.wakeRestartTimer = null;
       if (this.wakeWordEnabled() && !this.isListening()) {
         this.launchWakeRecognizer();
       }
@@ -157,19 +195,11 @@ export class VoiceRecognitionService {
   private teardownWakeRecognizer(): void {
     this.wakeToken++;
     this.wakeMode = 'idle';
+    this.wakeUserStopped = false;
     this.clearWakeTimers();
-    if (this.wakeRecognition) {
-      try {
-        this.wakeRecognition.onstart = null;
-        this.wakeRecognition.onresult = null;
-        this.wakeRecognition.onerror = null;
-        this.wakeRecognition.onend = null;
-        this.wakeRecognition.stop();
-      } catch {
-        // ignore stop errors
-      }
-      this.wakeRecognition = null;
-    }
+    this.clearStopFallbackTimer();
+    this.stopInstanceImmediately(this.wakeRecognition);
+    this.wakeRecognition = null;
     this.wakeWordListening.set(false);
   }
 
@@ -178,6 +208,10 @@ export class VoiceRecognitionService {
     if (!Ctor || !this.wakeWordEnabled() || this.isListening()) return;
 
     this.teardownWakeRecognizer();
+    if (this.recognition) {
+      this.stopInstanceImmediately(this.recognition);
+      this.recognition = null;
+    }
 
     const token = ++this.wakeToken;
     const rec = new Ctor();
@@ -196,6 +230,9 @@ export class VoiceRecognitionService {
     const deliverWakeCapture = () => {
       if (delivered || token !== this.wakeToken) return;
       delivered = true;
+      const stoppedByUser = this.wakeUserStopped;
+      this.wakeUserStopped = false;
+      this.clearStopFallbackTimer();
       this.clearWakeTimers();
       this.wakeMode = 'idle';
       this.wakeRecognition = null;
@@ -207,24 +244,47 @@ export class VoiceRecognitionService {
       if (finalText) {
         const uniqueAlts = this.dedupeCandidates([finalText, ...capturedAlternatives]);
         this.wakeHandlers?.onWakeResult(wakeTarget, finalText, uniqueAlts);
-        this.resumeWakeWordIfEnabled(600);
-      } else {
-        // Hand off seamlessly into full-sentence single-utterance dictation
-        this.startListening(
-          (transcript, alts) => {
-            this.wakeHandlers?.onWakeResult(wakeTarget, transcript, alts);
-          },
-          {
-            lang: this.wakeLangGetter(),
-            onInterim: (interim) => this.wakeHandlers?.onWakeInterim(wakeTarget, interim)
-          }
+        this.resumeWakeWordIfEnabled(650);
+      } else if (!stoppedByUser && this.wakeWordEnabled()) {
+        // Delay slightly so Chromium finishes releasing continuous recognition before single-utterance dictation
+        this.isListening.set(true);
+        this.wakeStatusText.set(
+          wakeTarget === 'expenses'
+            ? 'Recording Expense — Speak now...'
+            : 'Recording Health — Speak now...'
         );
+        this.wakeHandoffTimer = setTimeout(() => {
+          this.wakeHandoffTimer = null;
+          if (token !== this.wakeToken || !this.wakeWordEnabled()) {
+            this.isListening.set(false);
+            return;
+          }
+          this.startListening(
+            (transcript, alts) => {
+              const repeatedWake = this.detectWakeKeyword([transcript]);
+              if (repeatedWake) {
+                if (repeatedWake.trailingText) {
+                  this.wakeHandlers?.onWakeResult(wakeTarget, repeatedWake.trailingText, alts);
+                }
+                return;
+              }
+              this.wakeHandlers?.onWakeResult(wakeTarget, transcript, alts);
+            },
+            {
+              lang: this.wakeLangGetter(),
+              onInterim: (interim) => this.wakeHandlers?.onWakeInterim(wakeTarget, interim)
+            }
+          );
+        }, 120);
+      } else {
+        this.resumeWakeWordIfEnabled(500);
       }
     };
 
     rec.onstart = () => {
       this.ngZone.run(() => {
         if (token !== this.wakeToken) return;
+        this.wakeRetryCount = 0;
         this.wakeWordListening.set(true);
         this.wakeStatusText.set('Say "Record expense" to open mic');
       });
@@ -338,7 +398,7 @@ export class VoiceRecognitionService {
         if (
           event.error === 'not-allowed' ||
           event.error === 'service-not-allowed' ||
-          event.error === 'audio-capture'
+          (event.error === 'audio-capture' && this.wakeRetryCount >= 2)
         ) {
           this.wakeWordEnabled.set(false);
           this.wakeStatusText.set('');
@@ -346,8 +406,12 @@ export class VoiceRecognitionService {
           return;
         }
 
-        if (this.wakeWordEnabled() && !this.isListening() && event.error !== 'aborted') {
-          this.resumeWakeWordIfEnabled(500);
+        if (this.wakeWordEnabled() && !this.isListening()) {
+          if (event.error === 'audio-capture' || event.error === 'network') {
+            this.wakeRetryCount++;
+          }
+          const delay = event.error === 'aborted' || event.error === 'audio-capture' ? 750 : 500;
+          this.resumeWakeWordIfEnabled(delay);
         }
       });
     };
@@ -365,7 +429,7 @@ export class VoiceRecognitionService {
 
         this.wakeMode = 'idle';
         if (this.wakeWordEnabled() && !this.isListening()) {
-          this.resumeWakeWordIfEnabled(350);
+          this.resumeWakeWordIfEnabled(450);
         }
       });
     };
@@ -377,6 +441,17 @@ export class VoiceRecognitionService {
       this.wakeMode = 'idle';
       this.wakeWordListening.set(false);
       this.wakeRecognition = null;
+      if (this.wakeWordEnabled() && !this.isListening() && this.wakeRetryCount < 5) {
+        const retryDelay = 550 + this.wakeRetryCount * 350;
+        this.wakeRetryCount++;
+        this.resumeWakeWordIfEnabled(retryDelay);
+      } else if (this.wakeWordEnabled()) {
+        this.wakeWordEnabled.set(false);
+        this.wakeStatusText.set('');
+        this.errorMessage.set(
+          'Auto-Mic could not restart in this browser. Click "Enable Record expense Auto-Mic" to resume.'
+        );
+      }
     }
   }
 
@@ -455,6 +530,7 @@ export class VoiceRecognitionService {
     const finishCapture = () => {
       if (delivered || token !== this.activeToken) return;
       delivered = true;
+      this.clearStopFallbackTimer();
       this.isListening.set(false);
       this.recognition = null;
 
@@ -466,7 +542,7 @@ export class VoiceRecognitionService {
       if (primary) {
         onFinalTranscript(primary, uniqueAlts);
       }
-      this.resumeWakeWordIfEnabled(600);
+      this.resumeWakeWordIfEnabled(650);
     };
 
     recognition.onstart = () => {
@@ -515,12 +591,13 @@ export class VoiceRecognitionService {
     recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
       this.ngZone.run(() => {
         if (token !== this.activeToken) return;
+        this.clearStopFallbackTimer();
         this.isListening.set(false);
         this.recognition = null;
         if (event.error !== 'aborted') {
           this.errorMessage.set(this.mapErrorMessage(event.error));
         }
-        this.resumeWakeWordIfEnabled(600);
+        this.resumeWakeWordIfEnabled(650);
       });
     };
 
@@ -533,8 +610,10 @@ export class VoiceRecognitionService {
     this.recognition = recognition;
     try {
       recognition.start();
+      this.isListening.set(true);
     } catch {
       this.isListening.set(false);
+      this.recognition = null;
       this.errorMessage.set('Could not start microphone. Check browser permissions or type below.');
       this.resumeWakeWordIfEnabled(800);
     }
@@ -544,31 +623,65 @@ export class VoiceRecognitionService {
    * Stops active capture gracefully (manual or post-wake) so captured speech is delivered.
    */
   stopListening(): void {
-    if (this.wakeRecognition && this.wakeMode === 'capturing_after_wake') {
+    if (this.wakeHandoffTimer !== null) {
+      this.wakeToken++;
       this.clearWakeTimers();
+      this.isListening.set(false);
+      this.interimTranscript.set('');
+      this.resumeWakeWordIfEnabled(450);
+      return;
+    }
+
+    if (this.wakeRecognition && this.wakeMode === 'capturing_after_wake') {
+      this.wakeUserStopped = true;
+      this.clearWakeTimers();
+      this.clearStopFallbackTimer();
+      this.isListening.set(false);
+      this.stopFallbackTimer = setTimeout(() => {
+        this.stopFallbackTimer = null;
+        if (this.wakeMode === 'capturing_after_wake') {
+          this.teardownWakeRecognizer();
+          this.resumeWakeWordIfEnabled(450);
+        }
+      }, 900);
       try {
         this.wakeRecognition.stop();
       } catch {
+        this.clearStopFallbackTimer();
         this.teardownWakeRecognizer();
+        this.resumeWakeWordIfEnabled(450);
       }
-      this.isListening.set(false);
       return;
     }
 
     if (this.recognition) {
       const rec = this.recognition;
       this.recognition = null;
+      this.clearStopFallbackTimer();
+      this.isListening.set(false);
+      const tokenSnapshot = this.activeToken;
+      this.stopFallbackTimer = setTimeout(() => {
+        this.stopFallbackTimer = null;
+        if (this.activeToken === tokenSnapshot && !this.isListening()) {
+          this.activeToken++;
+          this.stopInstanceImmediately(rec);
+          this.interimTranscript.set('');
+          this.resumeWakeWordIfEnabled(450);
+        }
+      }, 950);
       try {
         rec.stop();
       } catch {
+        this.clearStopFallbackTimer();
         this.activeToken++;
+        this.resumeWakeWordIfEnabled(500);
       }
-      this.isListening.set(false);
       return;
     }
     this.activeToken++;
     this.isListening.set(false);
     this.interimTranscript.set('');
+    this.resumeWakeWordIfEnabled(450);
   }
 
   /**
@@ -576,17 +689,11 @@ export class VoiceRecognitionService {
    */
   abortListening(): void {
     this.activeToken++;
-    if (this.recognition) {
-      try {
-        this.recognition.onstart = null;
-        this.recognition.onresult = null;
-        this.recognition.onerror = null;
-        this.recognition.onend = null;
-        this.recognition.stop();
-      } catch {
-        // Ignore stop errors if already stopped
-      }
-      this.recognition = null;
+    this.clearStopFallbackTimer();
+    this.stopInstanceImmediately(this.recognition);
+    this.recognition = null;
+    if (this.wakeMode === 'capturing_after_wake' || this.wakeHandoffTimer !== null) {
+      this.teardownWakeRecognizer();
     }
     this.isListening.set(false);
     this.interimTranscript.set('');
