@@ -19,7 +19,7 @@
               type="button"
               class="lang-pill"
               [class.active-expense]="speechLang() === lang.code"
-              (click)="speechLang.set(lang.code)"
+              (click)="setSpeechLang(lang.code)"
             >
               {{ lang.label }}
             </button>

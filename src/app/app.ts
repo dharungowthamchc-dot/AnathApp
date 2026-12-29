@@ -96,8 +96,8 @@ export class App implements OnInit, OnDestroy {
       },
       () =>
         this.activeSegment() === 'health'
-          ? this.healthComp?.speechLang() ?? 'ta-IN'
-          : this.expensesComp?.speechLang() ?? 'ta-IN'
+          ? this.healthComp?.speechLang() ?? 'en-IN'
+          : this.expensesComp?.speechLang() ?? 'en-IN'
     );
   }
 

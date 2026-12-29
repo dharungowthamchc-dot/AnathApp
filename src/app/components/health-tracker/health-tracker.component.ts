@@ -58,7 +58,7 @@ export class HealthTrackerComponent implements OnInit {
   readonly categoryFilter = signal<string>('All');
   readonly searchQuery = signal<string>('');
 
-  readonly speechLang = signal<SpeechLangCode>('ta-IN');
+  readonly speechLang = signal<SpeechLangCode>(this.loadSavedSpeechLang());
   readonly voiceInputText = signal<string>('');
   readonly heardAlternatives = signal<string[]>([]);
   readonly autoSaveVoice = signal<boolean>(true);
@@ -155,6 +155,19 @@ export class HealthTrackerComponent implements OnInit {
   onSearchChange(query: string): void {
     this.searchQuery.set(query);
     void this.loadHealthLogs();
+  }
+
+  private loadSavedSpeechLang(): SpeechLangCode {
+    if (typeof window === 'undefined') return 'en-IN';
+    return window.localStorage?.getItem('anand_speech_lang') === 'ta-IN' ? 'ta-IN' : 'en-IN';
+  }
+
+  setSpeechLang(lang: SpeechLangCode): void {
+    this.speechLang.set(lang);
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem('anand_speech_lang', lang);
+    }
+    this.voice.refreshWakeLanguage();
   }
 
   toggleVoice(): void {

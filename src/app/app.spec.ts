@@ -29,13 +29,13 @@ describe('App', () => {
     expect(compiled.textContent).toContain('Record expense');
   });
 
-  it('should default speech language to Tamil + Tanglish (ta-IN)', async () => {
+  it('should default speech language to English + Tanglish (en-IN) for accurate English & Tanglish recognition', async () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     await fixture.whenStable();
     const app = fixture.componentInstance;
-    expect(app.expensesComp?.speechLang()).toBe('ta-IN');
-    expect(app.healthComp?.speechLang()).toBe('ta-IN');
+    expect(app.expensesComp?.speechLang()).toBe('en-IN');
+    expect(app.healthComp?.speechLang()).toBe('en-IN');
   });
 
   it('should detect "record expense" and "record health" wake keywords', () => {
