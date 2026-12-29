@@ -317,7 +317,7 @@
     </div>
 
     <div class="table-wrap">
-      <table class="data-table">
+      <table class="data-table" appResizableTable>
         <thead>
           <tr>
             <th>Date</th>
@@ -370,21 +370,23 @@
                   </span>
                 </td>
                 <td class="text-right num amount-cell">{{ formatCurrency(item.amount) }}</td>
-                <td class="text-right nowrap">
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    (click)="startEdit(item)"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-danger-soft btn-sm"
-                    (click)="deleteExpense(item)"
-                  >
-                    Delete
-                  </button>
+                <td class="text-right">
+                  <div class="table-actions">
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      (click)="startEdit(item)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-danger-soft btn-sm"
+                      (click)="deleteExpense(item)"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </td>
               </tr>
             }
@@ -441,7 +443,7 @@
             <p class="empty-muted">No day-wise expense data yet.</p>
           } @else {
             <div class="table-wrap">
-              <table class="data-table compact-table">
+              <table class="data-table compact-table" appResizableTable>
                 <thead>
                   <tr>
                     <th>Day</th>
@@ -481,7 +483,7 @@
             <p class="empty-muted">No week-wise expense data yet.</p>
           } @else {
             <div class="table-wrap">
-              <table class="data-table compact-table">
+              <table class="data-table compact-table" appResizableTable>
                 <thead>
                   <tr>
                     <th>Week (Mon – Sun)</th>
@@ -521,7 +523,7 @@
             <p class="empty-muted">No month-wise expense data yet.</p>
           } @else {
             <div class="table-wrap">
-              <table class="data-table compact-table">
+              <table class="data-table compact-table" appResizableTable>
                 <thead>
                   <tr>
                     <th>Month</th>

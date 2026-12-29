@@ -1,7 +1,21 @@
+:host {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .segment-stack {
   display: flex;
   flex-direction: column;
   gap: 1.15rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.segment-stack > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-header-row {
@@ -92,10 +106,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .date-input-compact {
   width: auto;
+  max-width: 100%;
+  min-width: 0;
   padding: 0.36rem 0.55rem;
   font-size: 0.84rem;
 }
@@ -105,10 +123,14 @@
   flex-wrap: wrap;
   gap: 0.65rem;
   margin-bottom: 0.85rem;
+  min-width: 0;
 }
 
 .filter-select {
-  width: 200px;
+  width: 100%;
+  max-width: 220px;
+  flex: 1 1 160px;
+  min-width: 0;
 }
 
 .filter-search {
@@ -141,8 +163,15 @@
 
 .breakdown-grid {
   display: grid;
-  grid-template-columns: 1.5fr 1fr;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: 1rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.breakdown-grid > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .breakdown-header {
@@ -185,7 +214,7 @@
   margin: 1rem 0 0;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -193,7 +222,7 @@
     grid-column: span 2;
   }
   .breakdown-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -203,5 +232,8 @@
   }
   .notes-col {
     grid-column: span 1;
+  }
+  .filter-select {
+    max-width: 100%;
   }
 }

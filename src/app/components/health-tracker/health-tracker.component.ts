@@ -22,12 +22,13 @@ import {
   SpeechLangCode,
   VoiceRecognitionService
 } from '../../services/voice-recognition.service';
+import { ResizableTableDirective } from '../../directives/resizable-table.directive';
 import { formatReadableDate, getLocalToday, shiftLocalDate } from '../../utils/date-format';
 
 @Component({
   selector: 'app-health-tracker',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ResizableTableDirective],
   templateUrl: './health-tracker.component.html',
   styleUrl: './health-tracker.component.scss'
 })

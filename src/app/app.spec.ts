@@ -378,3 +378,50 @@ describe('VoiceRecognitionService wake-word re-arm lifecycle', () => {
     expect(tabs[1]?.classList.contains('recording-tab')).toBe(false);
   });
 });
+
+describe('ResizableTableDirective', () => {
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [App],
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    }).compileComponents();
+  });
+
+  it('should attach column resize handles to tables and resize columns in percentages cleanly', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const rootEl = fixture.nativeElement as HTMLElement;
+    const table = rootEl.querySelector('table.data-table') as HTMLTableElement;
+    expect(table).toBeTruthy();
+    expect(table.classList.contains('resizable-data-table')).toBe(true);
+
+    const ths = Array.from(table.querySelectorAll('thead th')) as HTMLTableCellElement[];
+    expect(ths.length).toBe(6);
+    const handles = Array.from(table.querySelectorAll('.col-resize-handle')) as HTMLElement[];
+    expect(handles.length).toBe(5);
+
+    vi.spyOn(table, 'getBoundingClientRect').mockReturnValue({ width: 600 } as DOMRect);
+    ths.forEach((th) => {
+      vi.spyOn(th, 'getBoundingClientRect').mockReturnValue({ width: 100 } as DOMRect);
+    });
+
+    const downEvt = new MouseEvent('pointerdown', { bubbles: true, clientX: 100 });
+    Object.defineProperty(downEvt, 'button', { value: 0 });
+    handles[0].dispatchEvent(downEvt);
+
+    const moveEvt = new MouseEvent('pointermove', { bubbles: true, clientX: 160 });
+    document.dispatchEvent(moveEvt);
+    document.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+    expect(table.style.tableLayout).toBe('fixed');
+    expect(parseFloat(ths[0].style.width)).toBeGreaterThan(20);
+    expect(ths[0].style.width.endsWith('%')).toBe(true);
+    expect(ths[1].style.width.endsWith('%')).toBe(true);
+
+    handles[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(table.style.tableLayout).toBe('');
+    expect(ths[0].style.width).toBe('');
+  });
+});

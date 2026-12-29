@@ -312,7 +312,7 @@
     </div>
 
     <div class="table-wrap">
-      <table class="data-table">
+      <table class="data-table" appResizableTable>
         <thead>
           <tr>
             <th>Date</th>
@@ -372,17 +372,19 @@
                     {{ item.input_method === 'voice' ? '🎙 Voice' : '⌨ Manual' }}
                   </span>
                 </td>
-                <td class="text-right nowrap">
-                  <button type="button" class="btn btn-ghost btn-sm" (click)="startEdit(item)">
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-danger-soft btn-sm"
-                    (click)="deleteLog(item)"
-                  >
-                    Delete
-                  </button>
+                <td class="text-right">
+                  <div class="table-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" (click)="startEdit(item)">
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-danger-soft btn-sm"
+                      (click)="deleteLog(item)"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </td>
               </tr>
             }
@@ -402,7 +404,7 @@
         <p class="empty-muted">No health records saved yet.</p>
       } @else {
         <div class="table-wrap history-wrap">
-          <table class="data-table">
+          <table class="data-table" appResizableTable>
             <thead>
               <tr>
                 <th>Date</th>

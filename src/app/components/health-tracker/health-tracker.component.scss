@@ -1,7 +1,21 @@
+:host {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .segment-stack {
   display: flex;
   flex-direction: column;
   gap: 1.15rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.segment-stack > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-header-row {
@@ -92,10 +106,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .date-input-compact {
   width: auto;
+  max-width: 100%;
+  min-width: 0;
   padding: 0.36rem 0.55rem;
   font-size: 0.84rem;
 }
@@ -105,10 +123,14 @@
   flex-wrap: wrap;
   gap: 0.65rem;
   margin-bottom: 0.85rem;
+  min-width: 0;
 }
 
 .filter-select {
-  width: 200px;
+  width: 100%;
+  max-width: 220px;
+  flex: 1 1 160px;
+  min-width: 0;
 }
 
 .filter-search {
@@ -177,5 +199,8 @@
   }
   .wide-col {
     grid-column: span 1;
+  }
+  .filter-select {
+    max-width: 100%;
   }
 }

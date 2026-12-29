@@ -21,13 +21,14 @@ import {
   SpeechLangCode,
   VoiceRecognitionService
 } from '../../services/voice-recognition.service';
+import { ResizableTableDirective } from '../../directives/resizable-table.directive';
 import { formatCurrencyINR, formatReadableDate, getLocalToday, shiftLocalDate } from '../../utils/date-format';
 import { parseBestExpenseCandidateLocal } from '../../utils/expense-parser';
 
 @Component({
   selector: 'app-daily-expenses',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ResizableTableDirective],
   templateUrl: './daily-expenses.component.html',
   styleUrl: './daily-expenses.component.scss'
 })
