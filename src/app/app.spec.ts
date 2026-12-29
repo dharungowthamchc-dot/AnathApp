@@ -3,6 +3,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { App } from './app';
 import { VoiceRecognitionService } from './services/voice-recognition.service';
+import { normalizeSpokenCurrencyAndNumbers } from './utils/speech-normalize';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -54,6 +55,17 @@ describe('App', () => {
 
     const healthWake = voice.detectWakeKeyword(['record health']);
     expect(healthWake).toEqual({ target: 'health', trailingText: '' });
+  });
+
+  it('should normalize spoken word-numbers and rupee text into clean digits', () => {
+    expect(normalizeSpokenCurrencyAndNumbers('tea five rupee')).toBe('tea 5 rs');
+    expect(normalizeSpokenCurrencyAndNumbers('rupees five for tea')).toBe('5 rs for tea');
+    expect(normalizeSpokenCurrencyAndNumbers('five hundred rupees product and five rupee chocolate')).toBe(
+      '500 rs product and 5 rs chocolate'
+    );
+    expect(normalizeSpokenCurrencyAndNumbers('two plates idli for forty rupees')).toBe(
+      'two plates idli for 40 rs'
+    );
   });
 
   it('should switch between Daily Expenses and Health segments', () => {

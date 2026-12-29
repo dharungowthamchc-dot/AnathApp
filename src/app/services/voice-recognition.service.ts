@@ -1,4 +1,5 @@
 import { Injectable, NgZone, inject, signal } from '@angular/core';
+import { normalizeSpokenCurrencyAndNumbers } from '../utils/speech-normalize';
 
 export type SpeechLangCode = 'en-IN' | 'ta-IN';
 
@@ -202,7 +203,7 @@ export class VoiceRecognitionService {
       this.isListening.set(false);
       this.interimTranscript.set('');
 
-      const finalText = capturedPrimary.trim();
+      const finalText = normalizeSpokenCurrencyAndNumbers(capturedPrimary);
       if (finalText) {
         const uniqueAlts = this.dedupeCandidates([finalText, ...capturedAlternatives]);
         this.wakeHandlers?.onWakeResult(wakeTarget, finalText, uniqueAlts);
@@ -458,7 +459,8 @@ export class VoiceRecognitionService {
       this.recognition = null;
 
       // Always retain both finalized segments and any unfinalized tail
-      const primary = [...finalSegments, lastInterim.trim()].filter(Boolean).join(' ').trim();
+      const rawPrimary = [...finalSegments, lastInterim.trim()].filter(Boolean).join(' ').trim();
+      const primary = normalizeSpokenCurrencyAndNumbers(rawPrimary);
       const uniqueAlts = this.dedupeCandidates([primary, ...collectedAlternatives]);
       this.interimTranscript.set('');
       if (primary) {
@@ -625,7 +627,7 @@ export class VoiceRecognitionService {
     const seen = new Set<string>();
     const out: string[] = [];
     for (const item of items) {
-      const trimmed = item.replace(/\s+/g, ' ').trim();
+      const trimmed = normalizeSpokenCurrencyAndNumbers(item);
       if (!trimmed) continue;
       const key = trimmed.toLowerCase();
       if (!seen.has(key)) {
