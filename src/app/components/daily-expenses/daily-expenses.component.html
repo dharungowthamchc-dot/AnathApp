@@ -345,10 +345,12 @@
               <tr>
                 <td class="nowrap">{{ formatDateLabel(item.expense_date) }}</td>
                 <td>
-                  <div class="item-title">{{ item.title }}</div>
-                  @if (item.raw_transcript && item.raw_transcript.toLowerCase() !== item.title.toLowerCase()) {
-                    <div class="item-sub">"{{ item.raw_transcript }}"</div>
-                  }
+                  <div
+                    class="item-title"
+                    [title]="item.raw_transcript ? 'Heard: ' + item.raw_transcript : ''"
+                  >
+                    {{ item.title }}
+                  </div>
                   @if (item.notes) {
                     <div class="item-sub">Note: {{ item.notes }}</div>
                   }
