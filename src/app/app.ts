@@ -25,7 +25,7 @@ export class App {
 
   switchSegment(segment: AppSegment): void {
     if (this.activeSegment() === segment) return;
-    this.voice.stopListening();
+    this.voice.abortListening();
     this.activeSegment.set(segment);
   }
 

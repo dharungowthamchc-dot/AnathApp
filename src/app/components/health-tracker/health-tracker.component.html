@@ -3,19 +3,35 @@
   <section class="card">
     <div class="card-header-row">
       <div>
-        <h2 class="section-title">Voice & Daily Health / Meal Logger</h2>
+        <h2 class="section-title">Voice &amp; Daily Health / Meal Logger</h2>
         <p class="section-sub">
-          Tell what you ate or did like <strong>"I eaten fish today"</strong> — it saves automatically under that date.
+          @if (speechLang() === 'ta-IN') {
+            தமிழில் பேசுங்கள்: <strong>"நான் இன்னைக்கு மீன் சாப்பிட்டேன்"</strong> — அந்த தேதியில் சேமிக்கப்படும்.
+          } @else {
+            Tell what you ate or did like <strong>"I eaten fish today"</strong> — supports English, Tamil, and Tanglish.
+          }
         </p>
       </div>
       <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Voice Language">
+          @for (lang of speechLanguages; track lang.code) {
+            <button
+              type="button"
+              class="lang-pill"
+              [class.active-health]="speechLang() === lang.code"
+              (click)="speechLang.set(lang.code)"
+            >
+              {{ lang.label }}
+            </button>
+          }
+        </div>
         <label class="toggle-label" title="Save automatically as soon as voice recognition finishes">
           <input
             type="checkbox"
             [ngModel]="autoSaveVoice()"
             (ngModelChange)="autoSaveVoice.set($event)"
           />
-          <span>Auto-save voice</span>
+          <span>Auto-save</span>
         </label>
         <button type="button" class="btn btn-outline btn-sm" (click)="openManualAdd()">
           {{ showManualForm() && editingId() === null ? 'Hide Manual Form' : '+ Manual Entry' }}
@@ -32,7 +48,13 @@
           (click)="toggleVoice()"
         >
           <span>{{ voice.isListening() ? '●' : '🎙' }}</span>
-          <span>{{ voice.isListening() ? 'Listening... (Tap to Stop)' : 'Speak Health Log' }}</span>
+          <span>
+            {{
+              voice.isListening()
+                ? 'Listening... (Tap to Finish)'
+                : 'Speak Health Log (' + (speechLang() === 'ta-IN' ? 'தமிழ்' : 'EN') + ')'
+            }}
+          </span>
         </button>
 
         <input
@@ -41,7 +63,11 @@
           [ngModel]="voiceInputText()"
           (ngModelChange)="voiceInputText.set($event)"
           (keyup.enter)="submitQuickText()"
-          placeholder='Say or type e.g. "I eaten fish today", "Walked 30 minutes"...'
+          [placeholder]="
+            speechLang() === 'ta-IN'
+              ? 'உதா: &quot;நான் இன்னைக்கு மீன் சாப்பிட்டேன்&quot;...'
+              : 'Say or type e.g. &quot;I eaten fish today&quot;, &quot;Walked 30 minutes&quot;...'
+          "
         />
 
         <button
@@ -54,9 +80,20 @@
         </button>
       </div>
 
+      @if (heardAlternatives().length > 1) {
+        <div class="chip-row">
+          <span class="chip-caption">Heard alternatives (click to use):</span>
+          @for (alt of heardAlternatives(); track alt) {
+            <button type="button" class="alt-chip" (click)="selectAlternative(alt)">
+              {{ alt }}
+            </button>
+          }
+        </div>
+      }
+
       <div class="chip-row">
         <span class="chip-caption">Try quick example:</span>
-        @for (phrase of samplePhrases; track phrase) {
+        @for (phrase of activeSamplePhrases(); track phrase) {
           <button type="button" class="sample-chip" (click)="useSamplePhrase(phrase)">
             "{{ phrase }}"
           </button>
@@ -78,7 +115,15 @@
           [class.alert-info]="msg.type === 'info'"
         >
           <span>{{ msg.text }}</span>
-          <button type="button" class="btn btn-ghost btn-sm" (click)="statusMessage.set(null)">✕</button>
+          <div class="alert-actions">
+            @if (msg.canFix) {
+              <button type="button" class="alert-mini-btn" (click)="fixLastSaved()">Fix</button>
+            }
+            @if (msg.canUndo) {
+              <button type="button" class="alert-mini-btn" (click)="undoLastSaved()">Undo</button>
+            }
+            <button type="button" class="btn btn-ghost btn-sm" (click)="statusMessage.set(null)">✕</button>
+          </div>
         </div>
       }
     </div>
@@ -96,7 +141,7 @@
               class="input"
               [ngModel]="formTitle()"
               (ngModelChange)="formTitle.set($event)"
-              placeholder="e.g. Fish, Boiled Eggs, Morning Walk"
+              placeholder="e.g. Fish, மீன், Boiled Eggs, Morning Walk"
             />
           </div>
           <div>
@@ -287,7 +332,7 @@
             <tr>
               <td colspan="6" class="empty-cell">
                 No health entries saved for this date/period yet. Click <strong>Speak Health Log</strong>
-                and say <em>"I eaten fish today"</em>!
+                and say <em>"I eaten fish today"</em> or <em>"நான் இன்னைக்கு மீன் சாப்பிட்டேன்"</em>!
               </td>
             </tr>
           } @else {

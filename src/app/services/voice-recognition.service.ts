@@ -1,5 +1,12 @@
 import { Injectable, NgZone, inject, signal } from '@angular/core';
 
+export type SpeechLangCode = 'en-IN' | 'ta-IN';
+
+export const SPEECH_LANGUAGES: Array<{ code: SpeechLangCode; label: string }> = [
+  { code: 'en-IN', label: 'English' },
+  { code: 'ta-IN', label: 'தமிழ் (Tamil)' }
+];
+
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
   confidence: number;
@@ -46,6 +53,7 @@ type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
 export class VoiceRecognitionService {
   private readonly ngZone = inject(NgZone);
   private recognition: SpeechRecognitionInstanceLike | null = null;
+  private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private activeToken = 0;
 
   readonly isSupported = signal<boolean>(this.detectSupport());
@@ -64,9 +72,16 @@ export class VoiceRecognitionService {
     return this.getConstructor() !== null;
   }
 
+  private clearSilenceTimer(): void {
+    if (this.silenceTimer !== null) {
+      clearTimeout(this.silenceTimer);
+      this.silenceTimer = null;
+    }
+  }
+
   startListening(
-    onFinalTranscript: (transcript: string) => void,
-    options?: { lang?: string; onInterim?: (text: string) => void }
+    onFinalTranscript: (transcript: string, alternatives: string[]) => void,
+    options?: { lang?: SpeechLangCode; onInterim?: (text: string) => void }
   ): void {
     const Ctor = this.getConstructor();
     if (!Ctor) {
@@ -76,19 +91,38 @@ export class VoiceRecognitionService {
       return;
     }
 
-    this.stopListening();
+    this.abortListening();
 
     const token = ++this.activeToken;
     const recognition = new Ctor();
     recognition.lang = options?.lang || 'en-IN';
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
+    recognition.maxAlternatives = 5;
 
     this.errorMessage.set('');
     this.interimTranscript.set('');
 
-    let finalBuffer = '';
+    const finalSegments: string[] = [];
+    let lastInterim = '';
+    let collectedAlternatives: string[] = [];
+    let delivered = false;
+
+    const finishCapture = () => {
+      if (delivered || token !== this.activeToken) return;
+      delivered = true;
+      this.clearSilenceTimer();
+      this.isListening.set(false);
+      this.recognition = null;
+
+      const primary =
+        finalSegments.length > 0 ? finalSegments.join(' ').trim() : lastInterim.trim();
+      const uniqueAlts = this.dedupeCandidates([primary, ...collectedAlternatives]);
+      this.interimTranscript.set('');
+      if (primary) {
+        onFinalTranscript(primary, uniqueAlts);
+      }
+    };
 
     recognition.onstart = () => {
       this.ngZone.run(() => {
@@ -100,39 +134,65 @@ export class VoiceRecognitionService {
     recognition.onresult = (event: SpeechRecognitionEventLike) => {
       this.ngZone.run(() => {
         if (token !== this.activeToken) return;
-        let interim = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
+        finalSegments.length = 0;
+        lastInterim = '';
+        const currentAlts: string[] = [];
+
+        for (let i = 0; i < event.results.length; i++) {
           const res = event.results[i];
-          const text = res[0]?.transcript ?? '';
+          const topText = res[0]?.transcript?.trim() ?? '';
+          if (!topText) continue;
+
           if (res.isFinal) {
-            finalBuffer += (finalBuffer ? ' ' : '') + text.trim();
+            finalSegments.push(topText);
+            for (let a = 0; a < res.length; a++) {
+              const altText = res[a]?.transcript?.trim();
+              if (altText) {
+                const prefix = finalSegments.slice(0, -1).join(' ');
+                currentAlts.push(prefix ? `${prefix} ${altText}` : altText);
+              }
+            }
           } else {
-            interim += text;
+            lastInterim += (lastInterim ? ' ' : '') + topText;
           }
         }
-        const combinedPreview = [finalBuffer, interim.trim()].filter(Boolean).join(' ');
+
+        if (currentAlts.length > 0) {
+          collectedAlternatives = currentAlts;
+        }
+
+        const combinedPreview = [...finalSegments, lastInterim.trim()].filter(Boolean).join(' ');
         this.interimTranscript.set(combinedPreview);
         options?.onInterim?.(combinedPreview);
+
+        if (combinedPreview) {
+          this.clearSilenceTimer();
+          this.silenceTimer = setTimeout(() => {
+            try {
+              recognition.stop();
+            } catch {
+              this.ngZone.run(() => finishCapture());
+            }
+          }, 2200);
+        }
       });
     };
 
     recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
       this.ngZone.run(() => {
         if (token !== this.activeToken) return;
+        this.clearSilenceTimer();
         this.isListening.set(false);
-        this.errorMessage.set(this.mapErrorMessage(event.error));
+        this.recognition = null;
+        if (event.error !== 'aborted') {
+          this.errorMessage.set(this.mapErrorMessage(event.error));
+        }
       });
     };
 
     recognition.onend = () => {
       this.ngZone.run(() => {
-        if (token !== this.activeToken) return;
-        this.isListening.set(false);
-        const resultText = (finalBuffer || this.interimTranscript()).trim();
-        this.interimTranscript.set('');
-        if (resultText) {
-          onFinalTranscript(resultText);
-        }
+        finishCapture();
       });
     };
 
@@ -140,13 +200,39 @@ export class VoiceRecognitionService {
     try {
       recognition.start();
     } catch {
+      this.clearSilenceTimer();
       this.isListening.set(false);
       this.errorMessage.set('Could not start microphone. Check browser permissions or type below.');
     }
   }
 
+  /**
+   * Stops active capture gracefully so `onend` delivers captured speech.
+   */
   stopListening(): void {
+    this.clearSilenceTimer();
+    if (this.recognition) {
+      const rec = this.recognition;
+      this.recognition = null;
+      try {
+        rec.stop();
+      } catch {
+        this.activeToken++;
+      }
+      this.isListening.set(false);
+      return;
+    }
     this.activeToken++;
+    this.isListening.set(false);
+    this.interimTranscript.set('');
+  }
+
+  /**
+   * Cancels capture without firing transcript callback (e.g., on tab switch).
+   */
+  abortListening(): void {
+    this.activeToken++;
+    this.clearSilenceTimer();
     if (this.recognition) {
       try {
         this.recognition.onstart = null;
@@ -167,15 +253,32 @@ export class VoiceRecognitionService {
     this.errorMessage.set('');
   }
 
+  private dedupeCandidates(items: string[]): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of items) {
+      const trimmed = item.replace(/\s+/g, ' ').trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(trimmed);
+      }
+    }
+    return out;
+  }
+
   private mapErrorMessage(code: string): string {
     switch (code) {
       case 'not-allowed':
       case 'service-not-allowed':
         return 'Microphone permission denied. Allow microphone access or type your entry below.';
       case 'no-speech':
-        return 'No speech detected. Click the mic and try speaking again, or type below.';
+        return 'No speech detected. Click the mic and speak clearly, or type below.';
       case 'audio-capture':
         return 'No microphone detected on this device. You can type your entry in the box below.';
+      case 'language-not-supported':
+        return 'Selected speech language is unavailable here. Switch language or type in Tamil/English below.';
       case 'network':
         return 'Browser speech service unavailable offline/network error. Type your entry below.';
       case 'aborted':

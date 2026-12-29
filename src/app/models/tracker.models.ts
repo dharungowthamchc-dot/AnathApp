@@ -88,6 +88,7 @@ export interface ParsedExpense {
   category: string;
   expense_date: string;
   raw_transcript: string;
+  candidates?: string[];
   confidence: 'high' | 'low';
   reason: string;
 }
@@ -135,6 +136,7 @@ export interface ParsedHealth {
   quantity: string;
   entry_date: string;
   raw_transcript: string;
+  candidates?: string[];
   confidence: 'high' | 'low';
   reason: string;
 }

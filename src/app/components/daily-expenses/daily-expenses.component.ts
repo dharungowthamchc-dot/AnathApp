@@ -16,7 +16,11 @@ import {
   PeriodType
 } from '../../models/tracker.models';
 import { TrackerApiService } from '../../services/tracker-api.service';
-import { VoiceRecognitionService } from '../../services/voice-recognition.service';
+import {
+  SPEECH_LANGUAGES,
+  SpeechLangCode,
+  VoiceRecognitionService
+} from '../../services/voice-recognition.service';
 import { formatCurrencyINR, formatReadableDate, getLocalToday, shiftLocalDate } from '../../utils/date-format';
 
 @Component({
@@ -33,11 +37,18 @@ export class DailyExpensesComponent implements OnInit {
   @Output() summaryUpdated = new EventEmitter<{ dayTotal: number; dayCount: number }>();
 
   readonly categories = EXPENSE_CATEGORIES;
-  readonly samplePhrases = [
+  readonly speechLanguages = SPEECH_LANGUAGES;
+  readonly samplePhrasesEn = [
     'I drank tea for 10 rs',
     'Coffee 25 rupees',
     'Auto fare 45 rs',
     'Lunch 120 rs yesterday'
+  ];
+  readonly samplePhrasesTa = [
+    'நான் டீ குடிச்சேன் 10 ரூபாய்',
+    'ஆட்டோ 50 ரூபா',
+    'காபி இருபத்தி அஞ்சு ரூபாய்',
+    'நேற்று பஸ் 20 ரூபா'
   ];
 
   readonly period = signal<PeriodType>('day');
@@ -46,12 +57,20 @@ export class DailyExpensesComponent implements OnInit {
   readonly searchQuery = signal<string>('');
   readonly breakdownTab = signal<'day' | 'week' | 'month' | 'category'>('day');
 
+  readonly speechLang = signal<SpeechLangCode>('en-IN');
   readonly voiceInputText = signal<string>('');
+  readonly heardAlternatives = signal<string[]>([]);
   readonly autoSaveVoice = signal<boolean>(true);
   readonly showManualForm = signal<boolean>(false);
   readonly loading = signal<boolean>(false);
   readonly saving = signal<boolean>(false);
-  readonly statusMessage = signal<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  readonly lastSavedItem = signal<ExpenseItem | null>(null);
+  readonly statusMessage = signal<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+    canUndo?: boolean;
+    canFix?: boolean;
+  } | null>(null);
 
   readonly data = signal<ExpenseResponse | null>(null);
   readonly editingId = signal<number | null>(null);
@@ -65,6 +84,9 @@ export class DailyExpensesComponent implements OnInit {
   readonly formRawTranscript = signal<string>('');
   readonly formInputMethod = signal<'voice' | 'manual'>('manual');
 
+  readonly activeSamplePhrases = computed(() =>
+    this.speechLang() === 'ta-IN' ? this.samplePhrasesTa : this.samplePhrasesEn
+  );
   readonly items = computed(() => this.data()?.items ?? []);
   readonly filteredTotal = computed(() =>
     this.items().reduce((sum, item) => sum + Number(item.amount || 0), 0)
@@ -100,7 +122,7 @@ export class DailyExpensesComponent implements OnInit {
     } catch {
       this.statusMessage.set({
         type: 'error',
-        text: 'Could not reach the Node.js API server. Make sure the backend is running on port 3000.'
+        text: 'Could not reach the Node.js API server. Check your backend connection.'
       });
     } finally {
       this.loading.set(false);
@@ -157,12 +179,15 @@ export class DailyExpensesComponent implements OnInit {
       return;
     }
     this.statusMessage.set(null);
+    this.heardAlternatives.set([]);
     this.voice.startListening(
-      (transcript) => {
+      (transcript, alternatives) => {
         this.voiceInputText.set(transcript);
-        void this.processNaturalInput(transcript, 'voice');
+        this.heardAlternatives.set(alternatives);
+        void this.processNaturalInput(transcript, 'voice', alternatives);
       },
       {
+        lang: this.speechLang(),
         onInterim: (interim) => this.voiceInputText.set(interim)
       }
     );
@@ -170,7 +195,36 @@ export class DailyExpensesComponent implements OnInit {
 
   useSamplePhrase(phrase: string): void {
     this.voiceInputText.set(phrase);
+    this.heardAlternatives.set([]);
     void this.processNaturalInput(phrase, 'voice');
+  }
+
+  async selectAlternative(alt: string): Promise<void> {
+    this.voiceInputText.set(alt);
+    const prev = this.lastSavedItem();
+    if (prev) {
+      try {
+        await this.api.deleteExpense(prev.id);
+        this.lastSavedItem.set(null);
+      } catch {
+        // ignore if already removed
+      }
+    }
+    await this.processNaturalInput(alt, 'voice', []);
+  }
+
+  async undoLastSaved(): Promise<void> {
+    const item = this.lastSavedItem();
+    if (!item) return;
+    this.lastSavedItem.set(null);
+    await this.deleteExpense(item);
+  }
+
+  fixLastSaved(): void {
+    const item = this.lastSavedItem();
+    if (!item) return;
+    this.startEdit(item);
+    this.voiceInputText.set(item.raw_transcript || item.title);
   }
 
   submitQuickText(): void {
@@ -181,42 +235,41 @@ export class DailyExpensesComponent implements OnInit {
 
   private async processNaturalInput(
     text: string,
-    source: 'voice' | 'manual'
+    source: 'voice' | 'manual',
+    alternatives: string[] = []
   ): Promise<void> {
     this.saving.set(true);
     this.statusMessage.set(null);
 
     try {
       if (source === 'voice' && !this.autoSaveVoice()) {
-        const parsed = await this.api.parseExpense(text, this.selectedDate());
+        const parsed = await this.api.parseExpense(text, this.selectedDate(), alternatives);
         this.prefillFormFromParsed(parsed, source);
         this.showManualForm.set(true);
         this.statusMessage.set({
           type: 'info',
-          text: `Heard "${text}". Review the details below and click Save Expense.`
+          text: `Heard "${parsed.raw_transcript || text}". Review the details below or pick another heard option.`
         });
         return;
       }
 
       const created = await this.api.createExpense({
         text,
+        alternatives,
         reference_date: this.selectedDate(),
         input_method: source
       });
 
+      this.lastSavedItem.set(created);
       this.voiceInputText.set('');
       this.selectedDate.set(created.expense_date);
-      if (this.period() === 'all') {
-        // keep all
-      } else {
-        // Ensure created date is visible
-        this.selectedDate.set(created.expense_date);
-      }
 
       await this.loadExpenses();
       this.statusMessage.set({
         type: 'success',
-        text: `Saved ${created.title} (${formatCurrencyINR(created.amount)}) under ${created.category} on ${formatReadableDate(created.expense_date)}.`
+        text: `Saved ${created.title} (${formatCurrencyINR(created.amount)}) from "${created.raw_transcript || text}" on ${formatReadableDate(created.expense_date)}.`,
+        canUndo: true,
+        canFix: true
       });
     } catch (err: unknown) {
       const httpErr = err as { error?: { error?: string; parsed?: Record<string, unknown> } };
@@ -342,6 +395,7 @@ export class DailyExpensesComponent implements OnInit {
         });
         this.selectedDate.set(created.expense_date);
         this.voiceInputText.set('');
+        this.heardAlternatives.set([]);
         this.statusMessage.set({
           type: 'success',
           text: `Saved ${created.title} (${formatCurrencyINR(created.amount)}).`
@@ -363,6 +417,9 @@ export class DailyExpensesComponent implements OnInit {
       await this.api.deleteExpense(item.id);
       if (this.editingId() === item.id) {
         this.cancelForm();
+      }
+      if (this.lastSavedItem()?.id === item.id) {
+        this.lastSavedItem.set(null);
       }
       await this.loadExpenses();
       this.statusMessage.set({

@@ -17,7 +17,11 @@ import {
   PeriodType
 } from '../../models/tracker.models';
 import { TrackerApiService } from '../../services/tracker-api.service';
-import { VoiceRecognitionService } from '../../services/voice-recognition.service';
+import {
+  SPEECH_LANGUAGES,
+  SpeechLangCode,
+  VoiceRecognitionService
+} from '../../services/voice-recognition.service';
 import { formatReadableDate, getLocalToday, shiftLocalDate } from '../../utils/date-format';
 
 @Component({
@@ -35,11 +39,18 @@ export class HealthTrackerComponent implements OnInit {
 
   readonly categories = HEALTH_CATEGORIES;
   readonly mealTypes = MEAL_TYPES;
-  readonly samplePhrases = [
+  readonly speechLanguages = SPEECH_LANGUAGES;
+  readonly samplePhrasesEn = [
     'I eaten fish today',
     'Had 2 boiled eggs for breakfast',
     'Drank 2 liters of water today',
     'Walked 30 minutes today'
+  ];
+  readonly samplePhrasesTa = [
+    'நான் இன்னைக்கு மீன் சாப்பிட்டேன்',
+    'காலையில் 2 இட்லி சாப்பிட்டேன்',
+    '3 லிட்டர் தண்ணி குடிச்சேன்',
+    '30 நிமிஷம் நடந்தேன்'
   ];
 
   readonly period = signal<PeriodType>('day');
@@ -47,12 +58,20 @@ export class HealthTrackerComponent implements OnInit {
   readonly categoryFilter = signal<string>('All');
   readonly searchQuery = signal<string>('');
 
+  readonly speechLang = signal<SpeechLangCode>('en-IN');
   readonly voiceInputText = signal<string>('');
+  readonly heardAlternatives = signal<string[]>([]);
   readonly autoSaveVoice = signal<boolean>(true);
   readonly showManualForm = signal<boolean>(false);
   readonly loading = signal<boolean>(false);
   readonly saving = signal<boolean>(false);
-  readonly statusMessage = signal<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  readonly lastSavedItem = signal<HealthLogItem | null>(null);
+  readonly statusMessage = signal<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+    canUndo?: boolean;
+    canFix?: boolean;
+  } | null>(null);
 
   readonly data = signal<HealthResponse | null>(null);
   readonly editingId = signal<number | null>(null);
@@ -67,6 +86,9 @@ export class HealthTrackerComponent implements OnInit {
   readonly formRawTranscript = signal<string>('');
   readonly formInputMethod = signal<'voice' | 'manual'>('manual');
 
+  readonly activeSamplePhrases = computed(() =>
+    this.speechLang() === 'ta-IN' ? this.samplePhrasesTa : this.samplePhrasesEn
+  );
   readonly items = computed(() => this.data()?.items ?? []);
 
   ngOnInit(): void {
@@ -87,7 +109,7 @@ export class HealthTrackerComponent implements OnInit {
     } catch {
       this.statusMessage.set({
         type: 'error',
-        text: 'Could not reach the Node.js API server. Make sure the backend is running on port 3000.'
+        text: 'Could not reach the Node.js API server. Check your backend connection.'
       });
     } finally {
       this.loading.set(false);
@@ -141,12 +163,15 @@ export class HealthTrackerComponent implements OnInit {
       return;
     }
     this.statusMessage.set(null);
+    this.heardAlternatives.set([]);
     this.voice.startListening(
-      (transcript) => {
+      (transcript, alternatives) => {
         this.voiceInputText.set(transcript);
-        void this.processNaturalInput(transcript, 'voice');
+        this.heardAlternatives.set(alternatives);
+        void this.processNaturalInput(transcript, 'voice', alternatives);
       },
       {
+        lang: this.speechLang(),
         onInterim: (interim) => this.voiceInputText.set(interim)
       }
     );
@@ -154,7 +179,36 @@ export class HealthTrackerComponent implements OnInit {
 
   useSamplePhrase(phrase: string): void {
     this.voiceInputText.set(phrase);
+    this.heardAlternatives.set([]);
     void this.processNaturalInput(phrase, 'voice');
+  }
+
+  async selectAlternative(alt: string): Promise<void> {
+    this.voiceInputText.set(alt);
+    const prev = this.lastSavedItem();
+    if (prev) {
+      try {
+        await this.api.deleteHealthLog(prev.id);
+        this.lastSavedItem.set(null);
+      } catch {
+        // ignore if already removed
+      }
+    }
+    await this.processNaturalInput(alt, 'voice', []);
+  }
+
+  async undoLastSaved(): Promise<void> {
+    const item = this.lastSavedItem();
+    if (!item) return;
+    this.lastSavedItem.set(null);
+    await this.deleteLog(item);
+  }
+
+  fixLastSaved(): void {
+    const item = this.lastSavedItem();
+    if (!item) return;
+    this.startEdit(item);
+    this.voiceInputText.set(item.raw_transcript || item.title);
   }
 
   submitQuickText(): void {
@@ -165,14 +219,15 @@ export class HealthTrackerComponent implements OnInit {
 
   private async processNaturalInput(
     text: string,
-    source: 'voice' | 'manual'
+    source: 'voice' | 'manual',
+    alternatives: string[] = []
   ): Promise<void> {
     this.saving.set(true);
     this.statusMessage.set(null);
 
     try {
       if (source === 'voice' && !this.autoSaveVoice()) {
-        const parsed = await this.api.parseHealth(text, this.selectedDate());
+        const parsed = await this.api.parseHealth(text, this.selectedDate(), alternatives);
         this.editingId.set(null);
         this.formTitle.set(parsed.title || text);
         this.formCategory.set(parsed.category || 'Meal');
@@ -185,23 +240,27 @@ export class HealthTrackerComponent implements OnInit {
         this.showManualForm.set(true);
         this.statusMessage.set({
           type: 'info',
-          text: `Heard "${text}". Review and click Save Health Log.`
+          text: `Heard "${parsed.raw_transcript || text}". Review and click Save Health Log.`
         });
         return;
       }
 
       const created = await this.api.createHealthLog({
         text,
+        alternatives,
         reference_date: this.selectedDate(),
         input_method: source
       });
 
+      this.lastSavedItem.set(created);
       this.voiceInputText.set('');
       this.selectedDate.set(created.entry_date);
       await this.loadHealthLogs();
       this.statusMessage.set({
         type: 'success',
-        text: `Saved "${created.title}" (${created.category}) for ${formatReadableDate(created.entry_date)}.`
+        text: `Saved "${created.title}" (${created.category}) from "${created.raw_transcript || text}" for ${formatReadableDate(created.entry_date)}.`,
+        canUndo: true,
+        canFix: true
       });
     } catch {
       this.statusMessage.set({
@@ -283,6 +342,7 @@ export class HealthTrackerComponent implements OnInit {
         });
         this.selectedDate.set(created.entry_date);
         this.voiceInputText.set('');
+        this.heardAlternatives.set([]);
         this.statusMessage.set({
           type: 'success',
           text: `Saved "${created.title}" on ${formatReadableDate(created.entry_date)}.`
@@ -304,6 +364,9 @@ export class HealthTrackerComponent implements OnInit {
       await this.api.deleteHealthLog(item.id);
       if (this.editingId() === item.id) {
         this.cancelForm();
+      }
+      if (this.lastSavedItem()?.id === item.id) {
+        this.lastSavedItem.set(null);
       }
       await this.loadHealthLogs();
       this.statusMessage.set({

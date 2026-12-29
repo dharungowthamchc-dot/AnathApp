@@ -3,19 +3,35 @@
   <section class="card voice-card">
     <div class="card-header-row">
       <div>
-        <h2 class="section-title">Quick Voice & Smart Expense Entry</h2>
+        <h2 class="section-title">Quick Voice &amp; Smart Expense Entry</h2>
         <p class="section-sub">
-          Speak naturally like <strong>"I drank tea for 10 rs"</strong> or type below — it saves and appears in your table immediately.
+          @if (speechLang() === 'ta-IN') {
+            தமிழில் பேசுங்கள்: <strong>"நான் டீ குடிச்சேன் 10 ரூபாய்"</strong> அல்லது <strong>"ஆட்டோ 50 ரூபா"</strong>.
+          } @else {
+            Speak naturally like <strong>"I drank tea for 10 rs"</strong> — supports English, Tamil, and Tanglish.
+          }
         </p>
       </div>
       <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Voice Language">
+          @for (lang of speechLanguages; track lang.code) {
+            <button
+              type="button"
+              class="lang-pill"
+              [class.active-expense]="speechLang() === lang.code"
+              (click)="speechLang.set(lang.code)"
+            >
+              {{ lang.label }}
+            </button>
+          }
+        </div>
         <label class="toggle-label" title="Save automatically as soon as voice recognition finishes">
           <input
             type="checkbox"
             [ngModel]="autoSaveVoice()"
             (ngModelChange)="autoSaveVoice.set($event)"
           />
-          <span>Auto-save voice</span>
+          <span>Auto-save</span>
         </label>
         <button type="button" class="btn btn-outline btn-sm" (click)="openManualAdd()">
           {{ showManualForm() && editingId() === null ? 'Hide Manual Form' : '+ Manual Entry' }}
@@ -33,7 +49,13 @@
           [title]="voice.isSupported() ? 'Click to speak your expense' : 'Browser voice not supported'"
         >
           <span class="mic-dot">{{ voice.isListening() ? '●' : '🎙' }}</span>
-          <span>{{ voice.isListening() ? 'Listening... (Tap to Stop)' : 'Speak Expense' }}</span>
+          <span>
+            {{
+              voice.isListening()
+                ? 'Listening... (Tap to Finish)'
+                : 'Speak Expense (' + (speechLang() === 'ta-IN' ? 'தமிழ்' : 'EN') + ')'
+            }}
+          </span>
         </button>
 
         <input
@@ -42,7 +64,11 @@
           [ngModel]="voiceInputText()"
           (ngModelChange)="voiceInputText.set($event)"
           (keyup.enter)="submitQuickText()"
-          placeholder='Say or type e.g. "I drank tea for 10 rs", "Auto 45 rupees"...'
+          [placeholder]="
+            speechLang() === 'ta-IN'
+              ? 'உதா: &quot;நான் டீ குடிச்சேன் 10 ரூபாய்&quot;...'
+              : 'Say or type e.g. &quot;I drank tea for 10 rs&quot;, &quot;Auto 45 rupees&quot;...'
+          "
         />
 
         <button
@@ -55,9 +81,20 @@
         </button>
       </div>
 
+      @if (heardAlternatives().length > 1) {
+        <div class="chip-row">
+          <span class="chip-caption">Heard alternatives (click to use):</span>
+          @for (alt of heardAlternatives(); track alt) {
+            <button type="button" class="alt-chip" (click)="selectAlternative(alt)">
+              {{ alt }}
+            </button>
+          }
+        </div>
+      }
+
       <div class="chip-row">
         <span class="chip-caption">Try quick example:</span>
-        @for (phrase of samplePhrases; track phrase) {
+        @for (phrase of activeSamplePhrases(); track phrase) {
           <button type="button" class="sample-chip" (click)="useSamplePhrase(phrase)">
             "{{ phrase }}"
           </button>
@@ -79,7 +116,15 @@
           [class.alert-info]="msg.type === 'info'"
         >
           <span>{{ msg.text }}</span>
-          <button type="button" class="btn btn-ghost btn-sm" (click)="statusMessage.set(null)">✕</button>
+          <div class="alert-actions">
+            @if (msg.canFix) {
+              <button type="button" class="alert-mini-btn" (click)="fixLastSaved()">Fix</button>
+            }
+            @if (msg.canUndo) {
+              <button type="button" class="alert-mini-btn" (click)="undoLastSaved()">Undo</button>
+            }
+            <button type="button" class="btn btn-ghost btn-sm" (click)="statusMessage.set(null)">✕</button>
+          </div>
         </div>
       }
     </div>
@@ -98,7 +143,7 @@
               class="input"
               [ngModel]="formTitle()"
               (ngModelChange)="formTitle.set($event)"
-              placeholder="e.g. Tea"
+              placeholder="e.g. Tea or டீ"
             />
           </div>
           <div>
@@ -292,7 +337,7 @@
             <tr>
               <td colspan="6" class="empty-cell">
                 No expenses recorded for this period yet. Click <strong>Speak Expense</strong> and say
-                <em>"I drank tea for 10 rs"</em>!
+                <em>"I drank tea for 10 rs"</em> or <em>"நான் டீ குடிச்சேன் 10 ரூபாய்"</em>!
               </td>
             </tr>
           } @else {

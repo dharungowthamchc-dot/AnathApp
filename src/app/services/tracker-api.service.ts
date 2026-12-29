@@ -38,10 +38,15 @@ export class TrackerApiService {
     return firstValueFrom(this.http.get<ExpenseResponse>(`${this.baseUrl}/expenses`, { params }));
   }
 
-  parseExpense(text: string, referenceDate: string): Promise<ParsedExpense> {
+  parseExpense(
+    text: string,
+    referenceDate: string,
+    alternatives?: string[]
+  ): Promise<ParsedExpense> {
     return firstValueFrom(
       this.http.post<ParsedExpense>(`${this.baseUrl}/expenses/parse`, {
         text,
+        alternatives,
         reference_date: referenceDate
       })
     );
@@ -56,6 +61,7 @@ export class TrackerApiService {
     raw_transcript?: string;
     notes?: string;
     text?: string;
+    alternatives?: string[];
     reference_date?: string;
   }): Promise<ExpenseItem> {
     return firstValueFrom(this.http.post<ExpenseItem>(`${this.baseUrl}/expenses`, payload));
@@ -93,10 +99,15 @@ export class TrackerApiService {
     return firstValueFrom(this.http.get<HealthResponse>(`${this.baseUrl}/health`, { params }));
   }
 
-  parseHealth(text: string, referenceDate: string): Promise<ParsedHealth> {
+  parseHealth(
+    text: string,
+    referenceDate: string,
+    alternatives?: string[]
+  ): Promise<ParsedHealth> {
     return firstValueFrom(
       this.http.post<ParsedHealth>(`${this.baseUrl}/health/parse`, {
         text,
+        alternatives,
         reference_date: referenceDate
       })
     );
@@ -112,6 +123,7 @@ export class TrackerApiService {
     raw_transcript?: string;
     notes?: string;
     text?: string;
+    alternatives?: string[];
     reference_date?: string;
   }): Promise<HealthLogItem> {
     return firstValueFrom(this.http.post<HealthLogItem>(`${this.baseUrl}/health`, payload));
