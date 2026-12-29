@@ -3,6 +3,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { App } from './app';
 import { VoiceRecognitionService } from './services/voice-recognition.service';
+import { parseExpenseListLocal } from './utils/expense-parser';
 import { normalizeSpokenCurrencyAndNumbers } from './utils/speech-normalize';
 
 describe('App', () => {
@@ -66,6 +67,24 @@ describe('App', () => {
     expect(normalizeSpokenCurrencyAndNumbers('two plates idli for forty rupees')).toBe(
       'two plates idli for 40 rs'
     );
+  });
+
+  it('should split multi-item expense phrases cleanly without mixing amounts and items', () => {
+    const res1 = parseExpenseListLocal('5 rs dairy milk and chocolate for 10', '2026-12-29');
+    expect(res1.ok).toBe(true);
+    expect(res1.items.length).toBe(2);
+    expect(res1.items[0].title).toBe('Dairy milk');
+    expect(res1.items[0].amount).toBe(5);
+    expect(res1.items[1].title).toBe('Chocolate');
+    expect(res1.items[1].amount).toBe(10);
+
+    const res2 = parseExpenseListLocal('10 rs chocolate and five deri milk', '2026-12-29');
+    expect(res2.ok).toBe(true);
+    expect(res2.items.length).toBe(2);
+    expect(res2.items[0].title).toBe('Chocolate');
+    expect(res2.items[0].amount).toBe(10);
+    expect(res2.items[1].title).toBe('Dairy milk');
+    expect(res2.items[1].amount).toBe(5);
   });
 
   it('should switch between Daily Expenses and Health segments', () => {

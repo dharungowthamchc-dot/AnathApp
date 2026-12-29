@@ -22,6 +22,7 @@ import {
   VoiceRecognitionService
 } from '../../services/voice-recognition.service';
 import { formatCurrencyINR, formatReadableDate, getLocalToday, shiftLocalDate } from '../../utils/date-format';
+import { parseBestExpenseCandidateLocal } from '../../utils/expense-parser';
 
 @Component({
   selector: 'app-daily-expenses',
@@ -296,8 +297,12 @@ export class DailyExpensesComponent implements OnInit {
     this.statusMessage.set(null);
 
     try {
+      const localResult = parseBestExpenseCandidateLocal(text, alternatives, this.selectedDate());
+
       if (source === 'voice' && !this.autoSaveVoice()) {
-        const parsed = await this.api.parseExpense(text, this.selectedDate(), alternatives);
+        const parsed = localResult.ok
+          ? localResult.primary
+          : await this.api.parseExpense(text, this.selectedDate(), alternatives);
         this.prefillFormFromParsed(parsed, source);
         this.showManualForm.set(true);
         this.statusMessage.set({
@@ -307,15 +312,31 @@ export class DailyExpensesComponent implements OnInit {
         return;
       }
 
-      const created = await this.api.createExpense({
-        text,
-        alternatives,
-        reference_date: this.selectedDate(),
-        input_method: source
-      });
+      let savedList: ExpenseItem[];
+      if (localResult.ok && localResult.items.length > 0) {
+        savedList = [];
+        for (const item of localResult.items) {
+          const created = await this.api.createExpense({
+            title: item.title,
+            amount: item.amount ?? undefined,
+            category: item.category,
+            expense_date: item.expense_date,
+            input_method: source,
+            raw_transcript: item.raw_transcript || text
+          });
+          savedList.push(created);
+        }
+      } else {
+        const created = await this.api.createExpense({
+          text,
+          alternatives,
+          reference_date: this.selectedDate(),
+          input_method: source
+        });
+        savedList =
+          Array.isArray(created.items) && created.items.length > 0 ? created.items : [created];
+      }
 
-      const savedList =
-        Array.isArray(created.items) && created.items.length > 0 ? created.items : [created];
       this.lastSavedBatch.set(savedList);
       this.lastSavedItem.set(savedList[0]);
       this.voiceInputText.set('');
@@ -333,9 +354,10 @@ export class DailyExpensesComponent implements OnInit {
           canFix: false
         });
       } else {
+        const single = savedList[0];
         this.statusMessage.set({
           type: 'success',
-          text: `Saved ${created.title} (${formatCurrencyINR(created.amount)}) on ${formatReadableDate(created.expense_date)}.`,
+          text: `Saved ${single.title} (${formatCurrencyINR(single.amount)}) on ${formatReadableDate(single.expense_date)}.`,
           canUndo: true,
           canFix: true
         });
